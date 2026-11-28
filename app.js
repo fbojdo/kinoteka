@@ -27,7 +27,7 @@ const S = {
   f: null,
 };
 const DEFAULT_F = () => ({
-  type: 'all', awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, awards: [], awardMode: 'win',
+  type: 'all', newSvc: false, awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, awards: [], awardMode: 'win',
   minFw: 0, minImdb: 0, minRt: 0, minMc: 0, minVotes: 0, country: '', hideSeen: true, sort: 'match'
 });
 
@@ -1001,6 +1001,7 @@ function passes(t, f, ignoreSeen) {
   if (f.themes && f.themes.length) { const fs = feats(t); if (!f.themes.some(h => fs.includes('h' + h))) return false; }
   if (f.mini && !(typ(t) === 't' && (t.seasons || 0) <= 1)) return false;
   if (f.sure && !isSure(t)) return false;
+  if (f.newSvc && !newOnServices(t)) return false;
   if (t.y && (t.y < f.yFrom || t.y > f.yTo)) return false;
   if (!t.y && (f.yFrom > 1920 || f.yTo < 2030)) return false;
   if (f.rtMax && t.len && t.len > f.rtMax) return false;
@@ -1083,7 +1084,7 @@ function renderChips() {
   const chips = [
     ['type:all', 'Wszystko', f.type === 'all'], ['type:movie', 'Filmy', f.type === 'movie'], ['type:tv', 'Seriale', f.type === 'tv'],
     ['moods:light', '☀︎ Lekko', f.moods.includes('light')], ['moods:heavy', '◐ Na poważnie', f.moods.includes('heavy')],
-    ['periods:new', 'Nowości', f.periods.includes('new')], ['sure', '★ Pewniaki', f.sure], ['critRec', '✎ Twoi krytycy polecają', f.critRec], ['lens:short', 'Krótko', f.lens.includes('short')],
+    ['periods:new', 'Nowości', f.periods.includes('new')],  ['sure', '★ Pewniaki', f.sure], ['newSvc', '✦ Nowe w serwisach', f.newSvc], ['critRec', '✎ Twoi krytycy polecają', f.critRec], ['lens:short', 'Krótko', f.lens.includes('short')],
   ];
   if (S.local.subs.length) chips.push(['subs', 'Moje serwisy', f.onlySubs]);
   chips.push(['eu', 'Europejskie', (f.regions || []).includes('eu')], ['pl', 'Polskie', f.country === 'PL'], ['aw:oscar', 'Oscary', f.awards.includes('oscar')]);
@@ -1102,15 +1103,17 @@ function card(t, mode) {
   if (t.mc != null) sc.push(`<span class="sc">MC <b>${t.mc}</b></span>`);
   if (!t.ir && !t.fr && t.tv > 30) sc.push(`<span class="sc">TMDB <b>${fmt(t.tr)}</b></span>`);
   const aw = (t.aw || []).length ? `<span class="aw">🏆 ${t.aw.slice(0, 3).map(a => AWARDS[a]).join(', ')}</span>` : '';
+  const nsv = mode === 'newsvc' || S.f.newSvc ? newOnServices(t) : null;
+  const nsb = nsv ? `<span class="aw nsv">✦ ${esc(nsv.l)} · ${dpl(nsv.d)}</span>` : '';
   const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 5)
     .map(([id]) => { const pi = provInfo(id); return pi?.[1] ? `<img src="${IMG}w45${pi[1]}" alt="${esc(pi[0])}" title="${esc(pi[0])}" loading="lazy">` : ''; }).join('');
-  const why = mode === 'rec' ? explain(t, 1)[0] : '';
+  const why = mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
     : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span></div>` : '';
   return `<button class="card" data-id="${t.id}">
     <div class="poster" ${poster}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">${esc(meta)}</div>
-      ${why ? `<div class="why">${esc(why)}</div>` : aw}
+      ${nsb}${why ? `<div class="why">${esc(why)}</div>` : aw}
       <div class="scores">${sc.join('')}</div>${provs ? `<div class="provs">${provs}</div>` : ''}</div>${right}</button>`;
 }
 
@@ -1124,6 +1127,26 @@ function tile(t) {
   const p = S.preds.get(t.id), mine = S.myRatings.get(t.id);
   return `<button class="tile" data-id="${t.id}"><div class="poster" ${t.p ? `style="background-image:url('${IMG}w342${t.p}')"` : ''}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="t1">${esc(t.t)}</div><div class="t2">${mine ? `Twoja ocena <b>${mine.r}</b>` : p != null ? `<b>${fmt(p)}</b> · ${t.y || ''}` : t.y || ''}</div></button>`;
+}
+/* Nowości z ostatniego miesiąca na Twoich serwisach (Netflix, HBO Max, Apple TV+ albo te zaznaczone w filtrach) */
+function myServices() {
+  if (S.local.subs && S.local.subs.length) return S.local.subs.map(String);
+  const P = S.meta.providers || {}, out = Object.keys(P).filter(id => /^(netflix|hbo max|max|apple tv\+|apple tv plus)$/i.test(String((P[id] || [])[0] || '').trim()));
+  return out.length ? out : ['8', '1899', '350'];
+}
+function newOnServices(t, days = 31) {
+  const on = myServices().filter(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p])); if (!on.length) return null;
+  const cut = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10), now = today();
+  const pn = p => ((provInfo(p) || [])[0] || 'serwis');
+  let best = null; const cand = (d, l) => { if (d && d >= cut && d <= now && (!best || d > best.d)) best = { d, l }; };
+  for (const p of on) if (t.pa && t.pa[p]) cand(t.pa[p], 'Nowość w ' + pn(p));
+  if (typ(t) === 't') { if (t.rd && t.rd >= cut) cand(t.rd, 'Nowy serial · ' + pn(on[0])); else cand(t.ns, 'Nowy sezon · ' + pn(on[0])); }
+  else cand(t.rd, 'Premiera · ' + pn(on[0]));
+  return best;
+}
+function newSvcRecs(items) {
+  return items.filter(t => (S.preds.get(t.id) ?? 0) >= 7 && newOnServices(t))
+    .sort((a, b) => (S.preds.get(b.id) - .3 * (S.unc?.get(b.id) || 0)) - (S.preds.get(a.id) - .3 * (S.unc?.get(a.id) || 0)));
 }
 function shelf(title, items, more) {
   if (!items.length) return '';
@@ -1159,6 +1182,8 @@ function viewRec() {
     html += `<button class="quick" data-quick><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
     html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
     html += `<button class="quick" data-duelskip style="margin-top:8px"><i style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">⚔︎</i><div><b>Pojedynki</b><span>Który z dwóch filmów był lepszy? Rozróżnia tytuły o tej samej ocenie</span></div></button>`;
+    const ns = newSvcRecs(items);
+    if (ns.length) html += `<div class="section-h">Nowe na Twoich serwisach<small>ostatni miesiąc · dopasowanie 7+</small></div>${list(ns.slice(0, 8), 'newsvc')}${ns.length > 8 ? `<button class="linkbtn" data-chip="newSvc" style="margin:6px 0 0">Pokaż wszystkie (${ns.length}) ›</button>` : ''}`;
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
     html += shelf('Na Twoich serwisach', pick(mineSubs, 12));
     html += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)), 12));
@@ -1417,7 +1442,7 @@ async function openDetail(id) {
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
   ${t.a?.length ? `<div class="d-sec"><h3>Obsada</h3><p>${esc(t.a.join(', '))}</p></div>` : ''}
   ${awards.length || t.awt ? `<div class="d-sec"><h3>Nagrody</h3><p>${esc(awards.join(' · '))}${t.awl?.length ? `<br><small style="color:var(--tx2)">${esc(t.awl.join(' · '))}</small>` : ''}${t.awt ? `<br><small style="color:var(--tx2)">${esc(t.awt)}</small>` : ''}</p></div>` : ''}
-  <div class="d-sec"><h3>Gdzie obejrzeć w Polsce</h3>${pv.length ? `<div class="prov-row">${pv.map(([pid, c]) => { const pi = provInfo(pid) || [pid]; return `<a class="prov" href="${tmdbUrl}/watch?locale=PL" target="_blank" rel="noopener">${pi[1] ? `<img src="${IMG}w92${pi[1]}">` : ''}<span>${esc(pi[0])}<br><em>${kind[c]}</em></span></a>`; }).join('')}</div>` : '<p style="color:var(--tx2)">Brak w serwisach VOD w Polsce.</p>'}</div>
+  <div class="d-sec"><h3>Gdzie obejrzeć w Polsce</h3>${(() => { const n = newOnServices(t, 45); return n ? `<div class="note" style="margin:0 0 8px">✦ ${esc(n.l)} – ${dpl(n.d)}</div>` : ''; })()}${pv.length ? `<div class="prov-row">${pv.map(([pid, c]) => { const pi = provInfo(pid) || [pid]; return `<a class="prov" href="${tmdbUrl}/watch?locale=PL" target="_blank" rel="noopener">${pi[1] ? `<img src="${IMG}w92${pi[1]}">` : ''}<span>${esc(pi[0])}<br><em>${kind[c]}</em></span></a>`; }).join('')}</div>` : '<p style="color:var(--tx2)">Brak w serwisach VOD w Polsce.</p>'}</div>
   <div class="d-sec"><h3>${mine ? 'Zmień ocenę' : 'Obejrzałem – moja ocena'}</h3>
     <div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-rate="${n}" class="${mine?.r === n ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${mine ? `<div class="surp"><span>Lepiej czy gorzej, niż się spodziewałeś?</span><div class="seg">${[['-1', 'Gorzej'], ['0', 'Tak jak myślałem'], ['1', 'Lepiej']].map(([v, l]) => `<button data-surp="${v}" class="${String((S.local.surp || {})[id]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
@@ -1848,6 +1873,7 @@ document.addEventListener('click', e => {
     if (k === 'type') f.type = v;
     if (['moods', 'periods', 'lens'].includes(k)) { const a = f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); }
     if (k === 'sure') f.sure = !f.sure;
+    if (k === 'newSvc') f.newSvc = !f.newSvc;
     if (k === 'critRec') f.critRec = !f.critRec;
     if (k === 'subs') f.onlySubs = !f.onlySubs;
     if (k === 'aw') { const i = f.awards.indexOf(v); i >= 0 ? f.awards.splice(i, 1) : f.awards.push(v); }

@@ -274,3 +274,5 @@ input.search{width:100%;box-sizing:border-box;padding:11px 14px;border-radius:12
 .shead{padding:0 12px 2px;font-size:11px;color:var(--tx2);text-transform:uppercase;letter-spacing:.3px}
 .shead .sa,.shead .sv{font-weight:500;color:var(--tx2);font-size:11px}
 .shead .sb{background:none}
+
+.aw.nsv{display:block;color:var(--tint);font-weight:600}

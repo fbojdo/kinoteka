@@ -187,6 +187,20 @@ def tmdb_discover(kind, min_votes):
             break
     return ids
 
+SERVICES = {"8": "Netflix", "1899": "HBO Max", "350": "Apple TV+"}   # Twoje serwisy (TMDB/JustWatch, region PL)
+
+def tmdb_discover_service(kind, prov, pages, **extra):
+    ids = []
+    for page in range(1, pages + 1):
+        r = tm(f"/discover/{kind}", watch_region="PL", with_watch_providers=prov,
+               with_watch_monetization_types="flatrate", sort_by="popularity.desc", page=page, **extra)
+        if not r or not r.get("results"):
+            break
+        ids += [x["id"] for x in r["results"]]
+        if page >= r.get("total_pages", 0):
+            break
+    return ids
+
 def tmdb_details(key):
     kind, tid = ("movie" if key[0] == "m" else "tv"), key[1:]
     d = tm(f"/{kind}/{tid}", language="pl-PL",
@@ -238,6 +252,8 @@ def tmdb_details(key):
         "pv": providers, "imdb": imdb, "tr": round(d.get("vote_average") or 0, 1), "tv": d.get("vote_count") or 0,
         "pop": round(d.get("popularity") or 0, 1), "ov": overview,
         "seasons": d.get("number_of_seasons") if kind == "tv" else None,
+        "rd": (d.get("release_date") if kind == "movie" else d.get("first_air_date")) or None,
+        "ns": (max([x.get("air_date") or "" for x in d.get("seasons") or [] if (x.get("season_number") or 0) > 0 and (x.get("air_date") or "9") <= time.strftime("%Y-%m-%d")] or [""]) or None) if kind == "tv" else None,
         "status": d.get("status"), "_ts": NOW, "_kn": {str(k): v for k, v in kwn.items()},
         "_pn": {str(p["provider_id"]): [p["provider_name"], p.get("logo_path"), p.get("display_priority", 99)]
                 for typ in ("flatrate", "free", "ads", "rent", "buy") for p in (prov.get(typ) or [])},
@@ -530,9 +546,30 @@ def main():
         log(f"TMDB discover {kind}: {len(ids)}")
         keys |= {pre + str(i) for i in ids}
     keys |= {r["id"] for r in me["ratings"] + me["want"] if r["id"]}
+    # 3a. Twoje serwisy: popularne teraz + świeże premiery i nowe sezony; zapamiętaj, kiedy tytuł pierwszy raz pojawił się w serwisie
+    today = time.strftime("%Y-%m-%d")
+    seen = st.setdefault("pvseen", {})
+    base = st.get("pvseen_base")
+    svc_found = {}
+    d120 = time.strftime("%Y-%m-%d", time.gmtime(NOW - 120 * 86400)); d40 = time.strftime("%Y-%m-%d", time.gmtime(NOW - 40 * 86400))
+    for prov in SERVICES:
+        for kind, pre, extra in (("movie", "m", {}), ("movie", "m", {"primary_release_date.gte": d120}),
+                                 ("tv", "t", {}), ("tv", "t", {"air_date.gte": d40})):
+            for i in tmdb_discover_service(kind, prov, 5, **extra):
+                svc_found.setdefault(pre + str(i), set()).add(prov)
+    for k, provs in svc_found.items():
+        for prov in provs:
+            sk = f"{k}|{prov}"
+            if sk not in seen:
+                seen[sk] = today if base else "0"
+    if not base:
+        st["pvseen_base"] = today
+    keys |= set(svc_found)
+    log(f"Serwisy: tytułów {len(svc_found)}, nowo zauważonych w serwisie dziś: {sum(1 for v in seen.values() if v == today)}")
     if len(keys) < 50 and titles:  # awaria TMDB – nie kasuj katalogu
         keys |= set(titles)
-    todo = [k for k in keys if k not in titles or "_kn" not in titles[k] or NOW - titles[k].get("_ts", 0) > TMDB_REFRESH_DAYS * 86400]
+    todo = [k for k in keys if k not in titles or "_kn" not in titles[k] or NOW - titles[k].get("_ts", 0) > TMDB_REFRESH_DAYS * 86400
+            or (k in svc_found and ("rd" not in titles[k] or NOW - titles[k].get("_ts", 0) > 4 * 86400))]   # serwisy: świeże daty sezonów
     todo.sort(key=lambda k: titles.get(k, {}).get("_ts", 0))
     log("TMDB szczegóły do pobrania:", len(todo))
     for i in range(0, len(todo), 500):
@@ -589,6 +626,11 @@ def main():
 
     # 6. Oceny Filmwebu dla katalogu
     fw_ids = {}
+    svc_new = {}
+    cutoff = time.strftime("%Y-%m-%d", time.gmtime(NOW - 60 * 86400))
+    for sk, dt in st.get("pvseen", {}).items():
+        if dt != "0" and dt >= cutoff and dt != st.get("pvseen_base"):
+            k, prov = sk.split("|"); svc_new.setdefault(k, {})[prov] = dt
     for k in keys:
         t = titles.get(k)
         if t and t.get("imdb") and wd.get(t["imdb"], {}).get("fw"):
@@ -668,6 +710,9 @@ def main():
         if w.get("nom"): o["an"] = w["nom"]
         if w.get("wl"): o["awl"] = w["wl"]
         if im and om.get(im, {}).get("awt"): o["awt"] = om[im]["awt"]
+        if k in svc_new: o["pa"] = svc_new[k]
+        for prov in svc_found.get(k, ()):   # serwis potwierdzony przez wyszukiwanie po serwisie
+            o.setdefault("pv", {})[prov] = "s"
         cp = crit_per.get(str(f)) if f else None
         if cp:
             if cp.get("avg"): o["cra"], o["crn"] = cp["avg"], cp["n"]
