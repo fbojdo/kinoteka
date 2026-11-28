@@ -156,7 +156,7 @@ const THEMES = [
   ['war', 'wojna', /\b(war|world war|soldier|military|battle|nazi|holocaust|army|resistance|occupation)\b/i],
   ['history', 'historia', /(histor|period piece|\d{2}th century|medieval|ancient|royal|king|queen|empire|biograph)/i],
   ['politics', 'polityka i władza', /(politic|president|election|government|corruption|dictator|spy|espionage|\bcia\b|kgb|cold war|totalitarian|communis|propaganda)/i],
-  ['spy', 'szpiedzy i wywiad', /(\bspy\b|spies|espionage|secret agent|intelligence agency|\bmi6\b|\bkgb\b|\bcia\b|mossad|double agent|undercover)/i],
+  ['spy', 'szpiedzy i wywiad', /(\bspy\b|spies|spying|espionage|secret agent|secret service|intelligence|\bmi6\b|\bmi5\b|\bkgb\b|\bcia\b|\bstasi\b|mossad|double agent|undercover|\bmole\b|defector|cold war|surveillance|covert|sleeper agent)/i],
   ['terror', 'terroryzm', /(terroris|hostage|bombing|counterterror|counter-terror|jihad|hijack)/i],
   ['superhero', 'superbohaterowie', /(superhero|super hero|marvel cinematic|marvel comics|dc comics|dc extended|based on comic|comic book|superpower|super power)/i],
   ['crime', 'kryminał i śledztwo', /(crime|murder|detective|police|gangster|mafia|heist|serial killer|investigat|drug|cartel|robbery|thief)/i],
@@ -1084,7 +1084,7 @@ function renderChips() {
   const chips = [
     ['type:all', 'Wszystko', f.type === 'all'], ['type:movie', 'Filmy', f.type === 'movie'], ['type:tv', 'Seriale', f.type === 'tv'],
     ['moods:light', '☀︎ Lekko', f.moods.includes('light')], ['moods:heavy', '◐ Na poważnie', f.moods.includes('heavy')],
-    ['periods:new', 'Nowości', f.periods.includes('new')],  ['sure', '★ Pewniaki', f.sure], ['newSvc', '✦ Nowe w serwisach', f.newSvc], ['critRec', '✎ Twoi krytycy polecają', f.critRec], ['lens:short', 'Krótko', f.lens.includes('short')],
+    ['periods:new', 'Nowości', f.periods.includes('new')],  ['sure', '★ Pewniaki', f.sure], ['newSvc', '✦ Nowe w serwisach', f.newSvc], ['themes:spy', '🕵︎ Szpiegowskie', (f.themes || []).includes('spy')], ['critRec', '✎ Twoi krytycy polecają', f.critRec], ['lens:short', 'Krótko', f.lens.includes('short')],
   ];
   if (S.local.subs.length) chips.push(['subs', 'Moje serwisy', f.onlySubs]);
   chips.push(['eu', 'Europejskie', (f.regions || []).includes('eu')], ['pl', 'Polskie', f.country === 'PL'], ['aw:oscar', 'Oscary', f.awards.includes('oscar')]);
@@ -1190,6 +1190,7 @@ function viewRec() {
     html += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
     html += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
     html += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
+    html += shelf('Szpiegowskie dla Ciebie', pick(items.filter(t => feats(t).includes('hspy')), 12), '<button class="linkbtn" data-chip="themes:spy">wszystkie ›</button>');
     html += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
     html += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
     html += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
@@ -1871,7 +1872,7 @@ document.addEventListener('click', e => {
   if (el.dataset.chip) {
     const [k, v] = el.dataset.chip.split(':'), f = S.f;
     if (k === 'type') f.type = v;
-    if (['moods', 'periods', 'lens'].includes(k)) { const a = f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); }
+    if (['moods', 'periods', 'lens', 'themes'].includes(k)) { const a = f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); }
     if (k === 'sure') f.sure = !f.sure;
     if (k === 'newSvc') f.newSvc = !f.newSvc;
     if (k === 'critRec') f.critRec = !f.critRec;
