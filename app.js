@@ -43,6 +43,7 @@ function saveLocal() {
   saveT = setTimeout(() => {
     S.local.filters = S.f;
     try { localStorage.setItem(LS_KEY, JSON.stringify(S.local)); } catch (e) { /* pełny */ }
+    if (typeof syncSoon === 'function') syncSoon();
   }, 150);
 }
 
@@ -89,6 +90,7 @@ async function load() {
   mergeRatings();
   buildModel();
   render();
+  setTimeout(() => { updateBell(); syncNow(true); }, 400);
 }
 
 /* Historia zmian ocen: {id: [[ocena, data, źródło], ...]} – nic nie ginie przy zmianie */
@@ -358,10 +360,10 @@ function ridge(X, y, lam, W) {
 }
 
 /* Waga świeżości: ocena sprzed 4 lat liczy się ~60% w porównaniu z dzisiejszą */
-function recencyW(date) {
+function recencyW(date, half) {
   if (!date || date < '2001') return .7;
   const years = (Date.now() - Date.parse(date)) / 3.15e10;
-  return .45 + .55 * Math.exp(-Math.max(0, years) / 4);
+  return .45 + .55 * Math.exp(-Math.max(0, years) / (half || HALF));
 }
 
 /** Prawdziwe oceny (opcjonalnie tylko sprzed daty) */
@@ -468,13 +470,15 @@ function autotune(real) {
     const mae = err / n;
     if (!best || mae < best.mae) best = { key, scale, ridge: rl, mae };
   }
+  best.half = tuneHalf(real);
   S.local.tune = best; saveLocal();
   return best;
 }
 
 function buildModel() {
   computeNorms();
-  const real = trainingSamples();
+  HALF = (S.local.tune && S.local.tune.half) || 4;
+  let real = trainingSamples();
   S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null;
   if (real.length < 15) { S.model = null; return; }
   const mu = real.reduce((a, s) => a + s.r, 0) / real.length;
@@ -482,6 +486,7 @@ function buildModel() {
   LAMBDA = Object.fromEntries(Object.entries(BASE_LAMBDA).map(([k, v]) => [k, v * tune.scale]));
   RIDGE = tune.ridge;
   S.tune = tune;
+  if (tune.half && tune.half !== HALF) { HALF = tune.half; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
   const m = train(samples);
   S.model = m; S.mu = mu;
@@ -816,8 +821,9 @@ function viewProfile() {
   traits.push(P.sd < 1.3 ? 'Oceniasz spokojnie i konsekwentnie – rzadko skrajnie.' : 'Mocno różnicujesz oceny – wiesz, co Cię zachwyca, a co nie.');
   if (P.lens.length > 20) { const m = P.lens.reduce((a, b) => a + b, 0) / P.lens.length; traits.push(m > 125 ? 'Nie boisz się długich filmów – cierpliwość do wolnego tempa to Twoja mocna strona.' : 'Wolisz zwarte historie – rzadko sięgasz po bardzo długie filmy.'); }
   const part = S.profPart || 'portret';
-  if (part === 'stat') { v.innerHTML = `<div class="seg" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + statsHTML(); return; }
-  const seg = `<div class="seg" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  if (part === 'rok') { v.innerHTML = `<div class="seg seg5" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki'], ['rok', 'Rok']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + yearHTML(); return; }
+  if (part === 'stat') { v.innerHTML = `<div class="seg seg5" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki'], ['rok', 'Rok']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>` + statsHTML(); return; }
+  const seg = `<div class="seg seg5" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki'], ['rok', 'Rok']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if (part === 'gust') {
     const asp = aspectStats();
     v.innerHTML = seg + declHTML() + (asp.length ? `<div class="section-h">Co decyduje o Twoich ocenach</div>
@@ -826,7 +832,7 @@ function viewProfile() {
     <div class="section-h">Tematy, do których wracasz</div>
     <div class="f-chips">${topThemes.map(([f, n]) => `<span class="chip">${esc(THEME_NAMES[f.slice(1)] || f)} · ${n}</span>`).join('')}</div>
     <div class="note" style="margin-top:18px">Poniżej: czego model nauczył się z Twoich ocen – niezależnie od reguł powyżej.</div>
-    ${tasteHTML('m', 'Filmy')}${tasteHTML('t', 'Seriale')}`;
+    ${tasteHTML('m', 'Filmy')}${tasteHTML('t', 'Seriale')}${tasteTimeHTML()}`;
     return;
   }
   if (part === 'hist') {
@@ -1179,11 +1185,16 @@ function viewRec() {
     if (top) html += hero(top);
     const rem = reminders();
     if (rem.length) html += `<div class="section-h">Obejrzałeś?</div><div class="list">${rem.map(t => `<div class="card"><div class="poster" ${t.p ? `style="background-image:url('${IMG}w185${t.p}')"` : ''}></div><div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">Oglądałeś szczegóły niedawno – oceń, a model się poprawi</div><div class="btn-row" style="margin-top:6px"><button class="btn gold" data-remind="${t.id}" style="min-width:0;padding:8px">Oceń</button><button class="btn" data-remindx="${t.id}" style="min-width:0;padding:8px">Nie oglądałem</button></div></div></div>`).join('')}</div>`;
-    html += `<button class="quick" data-quick><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
+    html += `<button class="quick big" data-pick="start"><i style="background:linear-gradient(135deg,#ff375f,#bf5af2)">?</i><div><b>Nie wiem, co obejrzeć</b><span>4 stuknięcia – czas, nastrój, z kim, gdzie – i jeden pewny wybór</span></div></button>`;
+    html += `<button class="quick" data-quick style="margin-top:8px"><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
     html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
     html += `<button class="quick" data-duelskip style="margin-top:8px"><i style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">⚔︎</i><div><b>Pojedynki</b><span>Który z dwóch filmów był lepszy? Rozróżnia tytuły o tej samej ocenie</span></div></button>`;
     const ns = newSvcRecs(items);
     if (ns.length) html += `<div class="section-h">Nowe na Twoich serwisach<small>ostatni miesiąc · dopasowanie 7+</small></div>${list(ns.slice(0, 8), 'newsvc')}${ns.length > 8 ? `<button class="linkbtn" data-chip="newSvc" style="margin:6px 0 0">Pokaż wszystkie (${ns.length}) ›</button>` : ''}`;
+    html += collCards();
+    const rs = retroShelf(items);
+    if (rs.items.length) html += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
+    html += `<button class="quick" data-fest style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)">🏆</i><div><b>Przewodnik festiwalowy</b><span>Cannes, Wenecja, Berlinale, Oscary – ostatnie edycje, ułożone dla Ciebie</span></div></button>`;
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
     html += shelf('Na Twoich serwisach', pick(mineSubs, 12));
     html += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)), 12));
@@ -1282,7 +1293,7 @@ function viewMyCritics() {
 function viewBackup() {
   let b = {}; try { b = JSON.parse(localStorage.getItem(BAK_KEY) || '{}'); } catch (e) { /* brak */ }
   const n = Object.keys(S.local.ratings).length;
-  $('#view').innerHTML = mineTabs('backup') + `<div class="section-h">Twoje dane w aplikacji</div>
+  $('#view').innerHTML = mineTabs('backup') + syncHTML() + `<div class="section-h">Twoje dane w aplikacji</div>
     <div class="note">Oceny z Filmwebu są bezpieczne – aplikacja pobiera je sama 3 razy dziennie. Na tym urządzeniu przechowywane są tylko: ${n} ocen nadanych w aplikacji, „Chcę zobaczyć”, ukryte tytuły, pojedynki, reguły „Mój gust” i ustawienia.<br><br>
     Uwaga: aplikacja z ekranu głównego iPhone’a i Safari mają <b>osobne</b> pamięci. Kopia pozwala przenieść dane między nimi albo na nowy telefon. Wczytanie kopii <b>łączy</b> dane – niczego nie usuwa.</div>
     ${IN_SAFARI ? `<div class="note"><b>Jesteś teraz w Safari</b> (${n} ocen z aplikacji). Zapisz tu kopię, potem otwórz Kinotekę z ikony → Moje → Kopia → Wczytaj kopię.</div>` : ''}
@@ -1457,9 +1468,11 @@ async function openDetail(id) {
     ${t.tv ? `<div class="d-sc"><span>TMDB</span><b>${fmt(t.tr)}</b><small>${kfmt(t.tv)}</small></div>` : ''}
   </div>
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
-  ${reasons.length ? `<div class="d-sec"><h3>Dlaczego dla Ciebie</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+  ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
+  ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
+  ${retroHTML(t)}
   ${t.a?.length ? `<div class="d-sec"><h3>Obsada</h3><p>${esc(t.a.join(', '))}</p></div>` : ''}
   ${awards.length || t.awt ? `<div class="d-sec"><h3>Nagrody</h3><p>${esc(awards.join(' · '))}${t.awl?.length ? `<br><small style="color:var(--tx2)">${esc(t.awl.join(' · '))}</small>` : ''}${t.awt ? `<br><small style="color:var(--tx2)">${esc(t.awt)}</small>` : ''}</p></div>` : ''}
   <div class="d-sec"><h3>Gdzie obejrzeć w Polsce</h3>${(() => { const n = newOnServices(t, 45); return n ? `<div class="note" style="margin:0 0 8px">✦ ${esc(n.l)} – ${dpl(n.d)}</div>` : ''; })()}${pv.length ? `<div class="prov-row">${pv.map(([pid, c]) => { const pi = provInfo(pid) || [pid]; return `<a class="prov" href="${tmdbUrl}/watch?locale=PL" target="_blank" rel="noopener">${pi[1] ? `<img src="${IMG}w92${pi[1]}">` : ''}<span>${esc(pi[0])}<br><em>${kind[c]}</em></span></a>`; }).join('')}</div>` : '<p style="color:var(--tx2)">Brak w serwisach VOD w Polsce.</p>'}</div>
@@ -1838,9 +1851,29 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
+  if (el.dataset.pick) {
+    const a = el.dataset.pick;
+    if (a === 'start' || a === 'back') { S.pickList = null; S.pickI = 0; openPick(); }
+    else if (a === 'go') { S.pickList = null; S.pickI = 0; openPick('result'); }
+    else if (a === 'next') { S.pickI = (S.pickI || 0) + 1; openPick('result'); }
+    return;
+  }
+  if (el.dataset.pickset) { const [k, v] = el.dataset.pickset.split(':'); S.pickA[k] = v; openPick(); return; }
+  if (el.dataset.coll) { openColl(el.dataset.coll); return; }
+  if (el.dataset.fest != null) { openFest(); return; }
+  if (el.dataset.year) { S.yearSel = el.dataset.year; render(); return; }
+  if (el.id === 'bellBtn') { openBell(); return; }
+  if (el.dataset.badge != null) { Notification.requestPermission().then(() => { updateBell(); openBell(); }); return; }
+  if (el.dataset.sync) {
+    const a = el.dataset.sync;
+    if (a === 'on') { const v = ($('#syncTok')?.value || '').trim(); if (!/^(ghp_|github_pat_)\w{20,}/.test(v)) { alert('To nie wygląda na klucz GitHub (zaczyna się od ghp_).'); return; } syncSave({ token: v }); el.textContent = 'Łączę…'; syncNow(false).then(() => render()); }
+    if (a === 'now') { el.textContent = 'Synchronizuję…'; syncNow(false).then(() => render()); }
+    if (a === 'off') { if (confirm('Wyłączyć synchronizację na tym urządzeniu? Dane zostają na urządzeniu i w schowku GitHub.')) { syncSave(null); render(); } }
+    return;
+  }
   if (el.dataset.msr) { const M = S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}), r = +el.dataset.msr; M.rates = M.rates.includes(r) ? M.rates.filter(x => x !== r) : [...M.rates, r]; M.rate = 'all'; S.limit = 40; saveLocal(); render(); return; }
   if (el.dataset.msreset != null) { const M = S.local.ms || {}; S.local.ms = Object.assign({}, MS_DEF, { sort: M.sort || 'date', wsort: M.wsort || 'match' }); S.limit = 40; saveLocal(); render(); return; }
   if (el.dataset.stat) { S.statType = el.dataset.stat; render(); return; }
@@ -1946,5 +1979,337 @@ load();
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { hiddenAt = Date.now(); return; }
-  if (hiddenAt && Date.now() - hiddenAt > 20 * 60 * 1000 && !document.querySelector('#sheet .sheet-body')) location.reload();
+  if (hiddenAt && Date.now() - hiddenAt > 20 * 60 * 1000 && $('#sheet').hidden) { location.reload(); return; }
+  if (typeof syncNow === 'function' && S.cat.length) syncNow(true);
 });
+
+/* ================================================================== 1. NIE WIEM, CO OBEJRZEĆ */
+const PICK_Q = [
+  ['time', 'Ile masz czasu?', [['short', 'Do 1,5 h'], ['mid', 'Do 2,5 h'], ['tv', 'Serial'], ['any', 'Obojętnie']]],
+  ['mood', 'Na co masz ochotę?', [['light', '☀︎ Lekko'], ['mid', '◑ Pośrodku'], ['heavy', '◐ Na poważnie'], ['any', 'Obojętnie']]],
+  ['who', 'Z kim oglądasz?', [['solo', 'Sam'], ['two', 'We dwoje'], ['group', 'Ze znajomymi']]],
+  ['where', 'Gdzie?', [['subs', 'Moje serwisy'], ['any', 'Gdziekolwiek']]],
+];
+function pickCandidates(a) {
+  const subs = myServices(), out = [];
+  for (const t of S.cat) {
+    const p = S.preds.get(t.id); if (p == null || S.myRatings.has(t.id) || S.local.hidden[t.id] || tasteBlocked(t)) continue;
+    const tv = typ(t) === 't';
+    if (a.time === 'tv' ? !tv : (a.time !== 'any' && tv)) continue;
+    if (a.time === 'short' && !(t.len && t.len <= 95)) continue;
+    if (a.time === 'mid' && !(t.len && t.len <= 150)) continue;
+    const hv = heaviness(t);
+    if (a.mood === 'light' && hv > -.15) continue;
+    if (a.mood === 'heavy' && hv < .25) continue;
+    if (a.mood === 'mid' && (hv < -.4 || hv > .5)) continue;
+    if (a.where === 'subs' && !subs.some(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]))) continue;
+    const votes = Math.log10(1 + (t.iv || (t.tv || 0) * 20));
+    let sc = p - .45 * (S.unc?.get(t.id) || 0) - famPenalty(t);
+    if (a.who === 'two') sc += .12 * (votes - 4.5) - (hv > .6 ? .3 : 0);
+    if (a.who === 'group') sc += .3 * (votes - 4.5) - (hv > .3 ? .6 : 0) + (quality(t) - 7) * .2;
+    if (S.want.has(t.id)) sc += .25;
+    out.push([sc, t]);
+  }
+  out.sort((x, y) => y[0] - x[0]);
+  // lekka losowość w czołówce – co dzień inny pierwszy wybór
+  const head = out.slice(0, 6), seed = +today().replace(/-/g, '') + JSON.stringify(a).length;
+  head.sort((x, y) => ((seed * (x[1].id.length + x[0] * 7)) % 3) - ((seed * (y[1].id.length + y[0] * 7)) % 3) || y[0] - x[0]);
+  return [...head, ...out.slice(6, 40)].map(x => x[1]);
+}
+function openPick(step) {
+  const A = S.pickA = S.pickA || { time: 'any', mood: 'any', who: 'solo', where: 'subs' };
+  const body = $('#sheet .sheet-body'); body.dataset.id = '';
+  if (step === 'result') {
+    S.pickList = S.pickList || pickCandidates(A); const t = S.pickList[S.pickI || 0];
+    if (!t) { body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">Nic nie pasuje</h2><div class="note">Poluzuj warunki – np. „Gdziekolwiek” albo „Obojętnie”.</div><button class="btn gold" data-pick="back">Zmień odpowiedzi</button>`; $('#sheet').hidden = false; return; }
+    const why = explain(t, 2), pv = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).map(([id]) => (provInfo(id) || [id])[0]).slice(0, 3);
+    body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button>
+      <div class="eyebrow">Wybór na dziś · ${(S.pickI || 0) + 1} z ${S.pickList.length}</div>
+      <button class="hero" data-id="${t.id}" style="margin-top:8px;${t.bd || t.p ? `background-image:url('${IMG}w780${t.bd || t.p}')` : ''}">
+        <div class="h-top"><h2>${esc(t.t)}</h2></div>
+        <div class="h-bot"><div class="h-meta"><span class="match"><b>${fmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc([typ(t) === 't' ? 'Serial' : 'Film', t.y, t.len ? t.len + ' min' : ''].filter(Boolean).join(' · '))}</span></div></div></button>
+      ${why.length ? `<ul class="reasons" style="margin-top:12px">${why.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+      <div class="note">${pv.length ? 'Obejrzysz na: ' + esc(pv.join(', ')) : 'Brak w abonamentach – sprawdź wypożyczenie w karcie filmu.'}</div>
+      <div class="btn-row"><button class="btn gold" data-id="${t.id}">Biorę – pokaż szczegóły</button></div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn" data-pick="next">Inny ›</button><button class="btn" data-pick="back">Zmień odpowiedzi</button></div>`;
+    $('#sheet').hidden = false; return;
+  }
+  body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button>
+    <h2 class="sh-t">Nie wiem, co obejrzeć</h2><div class="note">Cztery stuknięcia – i jeden pewny wybór.</div>
+    ${PICK_Q.map(([k, q, opts]) => `<div class="f-group"><h3>${q}</h3><div class="seg">${opts.map(([v, l]) => `<button class="${A[k] === v ? 'on' : ''}" data-pickset="${k}:${v}">${l}</button>`).join('')}</div></div>`).join('')}
+    <div class="btn-row" style="margin-top:14px"><button class="btn gold" data-pick="go">Wybierz za mnie</button></div>`;
+  $('#sheet').hidden = false;
+}
+
+/* ================================================================== 4. GUST W CZASIE */
+let HALF = 4;   // po ilu latach ocena traci ~63% przewagi świeżości (dobierane automatycznie)
+function tuneHalf(real) {
+  const dated = real.filter(s => s.date && s.date > '2001').sort((a, b) => a.date.localeCompare(b.date));
+  if (dated.length < 80) return 4;
+  const cut = Math.floor(dated.length * .8), test = dated.slice(cut);
+  let best = [4, 1e9];
+  for (const h of [2, 4, 8]) {
+    const trn = dated.slice(0, cut).map(s => ({ ...s, w: s.w / recencyW(s.date, HALF) * recencyW(s.date, h) }));
+    const m = train(trn); let e = 0; for (const s of test) e += Math.abs(m.predict(s.t).p - s.r);
+    e /= test.length; if (e < best[1] - .005) best = [h, e];
+  }
+  return best[0];
+}
+function tasteTimeHTML() {
+  const R = [...S.myRatings.entries()].map(([id, r]) => ({ t: S.byId.get(id), r: r.r, y: (r.date || '').slice(0, 4) })).filter(x => x.t && x.y > '2001').sort((a, b) => a.y.localeCompare(b.y));
+  if (R.length < 40) return '';
+  const groups = []; let cur = [];
+  const years = [...new Set(R.map(x => x.y))];
+  for (const y of years) { cur.push(...R.filter(x => x.y === y)); if (cur.length >= 30) { groups.push(cur); cur = []; } }
+  if (cur.length) { if (cur.length < 15 && groups.length) groups[groups.length - 1].push(...cur); else groups.push(cur); }
+  const mean = a => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length), pct = a => Math.round(a * 100) + '%';
+  const row = g => {
+    const y0 = g[0].y, y1 = g[g.length - 1].y, gc = {};
+    g.forEach(x => (x.t.g || []).forEach(k => gc[k] = (gc[k] || 0) + 1));
+    const topG = Object.entries(gc).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k]) => genreName(k)).join(', ');
+    return `<tr><td><b>${y0 === y1 ? y0 : y0 + '–' + y1.slice(2)}</b></td><td>${g.length}</td><td>${fmt(mean(g.map(x => x.r)))}</td><td>${pct(mean(g.map(x => ['eu', 'uk', 'pl'].includes(regionOf(x.t)) ? 1 : 0)))}</td><td>${pct(mean(g.map(x => heaviness(x.t) > .25 ? 1 : 0)))}</td><td>${pct(mean(g.map(x => typ(x.t) === 't' ? 1 : 0)))}</td><td><small>${esc(topG)}</small></td></tr>`;
+  };
+  const w = Math.round(recencyW(new Date(Date.now() - 4 * 3.15e10).toISOString().slice(0, 10), HALF) / recencyW(today(), HALF) * 100);
+  return `<div class="section-h">Jak zmieniał się Twój gust</div>
+    <div class="note">Według roku wystawienia oceny. Model sam dobrał, jak szybko starsze oceny tracą wagę: ocena sprzed 4 lat liczy się dziś w ok. <b>${w}%</b> (sprawdzone na Twoich najnowszych ocenach).</div>
+    <div class="tscroll"><table class="mini tt"><tr class="th"><td>okres</td><td>ocen</td><td>śr.</td><td>Europa</td><td>poważne</td><td>seriale</td><td>gatunki</td></tr>${groups.map(row).join('')}</table></div>`;
+}
+
+/* ================================================================== 5. DLACZEGO NIE? */
+function whyNot(t) {
+  const out = [], g = S.reasons.get(t.id);
+  for (const [k, lv] of ruleHits(t)) {
+    const [p, v] = [k[0], k.slice(2)];
+    const nm = p === 'c' ? (COUNTRY[v] || v) : p === 'r' ? (REGION_NAMES[v] || v) : p === 'g' ? genreName(v) : p === 'h' ? THEME_NAMES[v] : (SPECIAL[v] ? SPECIAL[v][0].toLowerCase() : v);
+    if (lv === 'dislike') out.push(`Twoja reguła: nie przepadasz za – ${nm}`);
+    if (lv === 'top' && quality(t) < TOP_Q) out.push(`Twoja reguła: ${nm} tylko wybitne – ten ma ${fmt(quality(t))}`);
+  }
+  if (g) g.contrib.filter(([f, a, ct, c]) => a < -.15 && c >= 2 && 'gdhrwacy'.includes(f[0])).sort((x, y) => x[1] - y[1]).slice(0, 3)
+    .forEach(([f, a]) => { const l = featLabel(f); if (l) out.push(`Zwykle oceniasz niżej niż widzowie: ${l} (${fmt(a, 1)} pkt)`); });
+  const q = quality(t); if (q && q < 6.6) out.push(`Widzowie oceniają go przeciętnie (${fmt(q)})`);
+  const cs = critSignal(t); if (cs != null && cs < -.4) out.push('Twoi krytycy ocenili go nisko');
+  if (t.cf != null && t.cfs > 1 && t.cf < -.4) out.push('Widzowie o podobnym guście oceniają go nisko');
+  const F = familiarity(); if (t.y && ((F.dec[Math.floor(t.y / 10)] || 0) / F.n) < .04) out.push(`Rzadko oglądasz kino z lat ${String(Math.floor(t.y / 10) * 10).slice(2)}. – potrzeba mocniejszych dowodów`);
+  if ((t.iv || (t.tv || 0) * 20) < 15000) out.push('Mało znany tytuł – prognoza mniej pewna');
+  return out.slice(0, 5);
+}
+
+/* ================================================================== 6. RETROSPEKTYWY TWÓRCÓW */
+function byDirector(name) { return S.cat.filter(t => (t.d || []).includes(name)); }
+function retroHTML(t) {
+  const d = (t.d || [])[0]; if (!d) return '';
+  const all = byDirector(d).filter(x => x.id !== t.id); if (!all.length) return '';
+  const seen = all.filter(x => S.myRatings.has(x.id)), unseen = all.filter(x => !S.myRatings.has(x.id)).sort((a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0));
+  const avg = seen.length ? seen.reduce((a, x) => a + S.myRatings.get(x.id).r, 0) / seen.length : null;
+  return `<div class="d-sec"><h3>Więcej od: ${esc(d)}</h3><p style="color:var(--tx2);margin:0 0 6px">Widziałeś ${seen.length + (S.myRatings.has(t.id) ? 1 : 0)} z ${all.length + 1} tytułów w katalogu${avg ? ` · Twoja średnia ${fmt(avg)}` : ''}</p>
+    <table class="mini">${[...unseen.slice(0, 6).map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''}</small></td><td>dla Ciebie <b>${fmt(S.preds.get(x.id))}</b></td></tr>`),
+      ...seen.sort((a, b) => S.myRatings.get(b.id).r - S.myRatings.get(a.id).r).slice(0, 4).map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''}</small></td><td>Ty <b>${S.myRatings.get(x.id).r}</b></td></tr>`)].join('')}</table></div>`;
+}
+function retroShelf(items) {
+  const dc = {};
+  for (const [id, r] of S.myRatings) { const t = S.byId.get(id); for (const d of (t?.d || []).slice(0, 1)) (dc[d] = dc[d] || []).push(r.r); }
+  const fav = Object.entries(dc).filter(([, a]) => a.length >= 2 && a.reduce((x, y) => x + y, 0) / a.length >= Math.max(7.5, (S.mu || 7) + .4)).map(([d]) => d);
+  const set = new Set(fav);
+  const res = items.filter(t => (t.d || []).some(d => set.has(d)) && (S.preds.get(t.id) || 0) >= 7);
+  return { names: fav.slice(0, 4), items: res };
+}
+
+/* ================================================================== 7. KOLEKCJE */
+const kwHas = (t, rx) => (t.k || []).some(k => rx.test((S.meta.keywords || {})[k] || ''));
+const isH = (t, h) => feats(t).includes('h' + h);
+const COLLECTIONS = [
+  ['coldwar', 'Zimna wojna w kinie europejskim', t => kwHas(t, /cold war|soviet union|east germany|stasi|kgb|iron curtain|communis/i) && ['eu', 'uk', 'pl', 'east'].includes(regionOf(t))],
+  ['spy', 'Szpiedzy i wywiad', t => isH(t, 'spy')],
+  ['court', 'Dramaty sądowe', t => isH(t, 'law') && (t.g || []).includes(18)],
+  ['truth', 'Prawdziwe historie', t => isH(t, 'truth')],
+  ['war', 'Wojna oczami ludzi', t => isH(t, 'war') && !(t.g || []).includes(28)],
+  ['terror', 'Terroryzm i polityka', t => isH(t, 'terror') || (isH(t, 'politics') && heaviness(t) > .2)],
+  ['pl', 'Najlepsze polskie', t => (t.c || [])[0] === 'PL' && quality(t) >= 7],
+  ['nordic', 'Kino skandynawskie', t => ['DK', 'SE', 'NO', 'FI', 'IS'].includes((t.c || [])[0])],
+  ['it', 'Kino włoskie', t => (t.c || [])[0] === 'IT'],
+  ['fr', 'Kino francuskie', t => (t.c || [])[0] === 'FR'],
+  ['cz', 'Czechy i Słowacja', t => ['CZ', 'SK'].includes((t.c || [])[0])],
+  ['uk', 'Brytyjskie seriale', t => typ(t) === 't' && ['GB', 'IE'].includes((t.c || [])[0])],
+  ['family', 'Rodzina pod lupą', t => isH(t, 'family') && (t.g || []).includes(18) && heaviness(t) > 0],
+  ['money', 'Pieniądze i władza', t => isH(t, 'money')],
+  ['media', 'Dziennikarstwo i media', t => isH(t, 'media') || kwHas(t, /journalis|newspaper|reporter/i)],
+  ['psyche', 'Portrety psychologiczne', t => isH(t, 'psyche') && (t.g || []).includes(18)],
+  ['mini', 'Seriale na jeden sezon', t => typ(t) === 't' && (t.seasons || 0) === 1],
+  ['short', 'Krótko i mocno (do 100 min)', t => typ(t) === 'm' && t.len && t.len <= 100 && heaviness(t) > .25],
+  ['classic', 'Klasyka, którą warto nadrobić', t => t.y && t.y < 1985 && quality(t) >= 8],
+  ['doc', 'Dokumenty, które wciągają', t => (t.g || []).includes(99) && quality(t) >= 7.5],
+];
+function collections() {
+  if (S._coll && S._coll.n === S.preds.size + S.myRatings.size) return S._coll.list;
+  const out = [];
+  for (const [id, name, fn] of COLLECTIONS) {
+    let all = []; try { all = S.cat.filter(fn); } catch (e) { continue; }
+    const seen = all.filter(t => S.myRatings.has(t.id));
+    const recs = all.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) || 0) >= 7)
+      .sort((a, b) => S.preds.get(b.id) - S.preds.get(a.id));
+    if (recs.length < 5) continue;
+    const top = recs.slice(0, 10), score = top.reduce((a, t) => a + S.preds.get(t.id), 0) / top.length + (seen.length ? .15 * (seen.reduce((a, t) => a + S.myRatings.get(t.id).r, 0) / seen.length - (S.mu || 7)) : 0);
+    out.push({ id, name, recs, seen, score });
+  }
+  out.sort((a, b) => b.score - a.score);
+  S._coll = { n: S.preds.size + S.myRatings.size, list: out };
+  return out;
+}
+function collCards() {
+  const C = collections().slice(0, 10); if (!C.length) return '';
+  return `<div class="section-h">Kolekcje dla Ciebie</div><div class="shelf colls">${C.map(c => { const t = c.recs[0]; return `<button class="coll" data-coll="${c.id}" ${t.bd || t.p ? `style="background-image:linear-gradient(transparent 30%,rgba(0,0,0,.8)),url('${IMG}w500${t.bd || t.p}')"` : ''}><b>${esc(c.name)}</b><span>${c.recs.length} dla Ciebie${c.seen.length ? ` · widziałeś ${c.seen.length}` : ''}</span></button>`; }).join('')}</div>`;
+}
+function openColl(id) {
+  const c = collections().find(x => x.id === id); if (!c) return;
+  const body = $('#sheet .sheet-body'); body.dataset.id = '';
+  const avg = c.seen.length ? c.seen.reduce((a, t) => a + S.myRatings.get(t.id).r, 0) / c.seen.length : null;
+  body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">${esc(c.name)}</h2>
+    <div class="note">${c.recs.length} tytułów z dopasowaniem 7+${c.seen.length ? ` · z tej kolekcji widziałeś ${c.seen.length}, Twoja średnia ${fmt(avg)}` : ''}</div>${list(c.recs.slice(0, 40), 'rec')}`;
+  $('#sheet').hidden = false;
+}
+
+/* ================================================================== 8. PRZEWODNIK FESTIWALOWY */
+const FEST = [
+  ['Cannes', ['palme', 'cannes'], 'palme', 'maj'], ['Wenecja', ['lion', 'venice'], 'lion', 'sierpień–wrzesień'], ['Berlinale', ['bear', 'berlin'], 'bear', 'luty'],
+  ['Oscary', ['oscar_bp', 'oscar_intl'], 'oscar_bp', 'nominacje w styczniu, gala w marcu'], ['Europejskie Nagrody Filmowe', ['efa'], 'efa', 'grudzień'],
+  ['Gdynia', ['gdynia'], 'gdynia', 'wrzesień'], ['Sundance', ['sundance'], 'sundance', 'styczeń'], ['Karlowe Wary', ['kv'], 'kv', 'lipiec'], ['San Sebastián', ['sansebastian'], 'sansebastian', 'wrzesień'],
+];
+function openFest() {
+  const y0 = new Date().getFullYear() - 1, body = $('#sheet .sheet-body'); body.dataset.id = '';
+  const sec = ([name, codes, main, when]) => {
+    const rows = S.cat.filter(t => t.y >= y0 && codes.some(c => (t.aw || []).includes(c) || (t.an || []).includes(c)))
+      .sort((a, b) => ((b.aw || []).includes(main) - (a.aw || []).includes(main)) || ((S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0)));
+    if (!rows.length) return `<div class="section-h">${name}<small>${when}</small></div><div class="note">Brak filmów z ostatnich edycji w katalogu – dojdą przy kolejnych aktualizacjach.</div>`;
+    return `<div class="section-h">${name}<small>${when}</small></div><table class="mini">${rows.slice(0, 12).map(t => {
+      const win = codes.filter(c => (t.aw || []).includes(c)), on = myServices().some(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]));
+      const mine = S.myRatings.get(t.id);
+      return `<tr class="row-link" data-id="${t.id}"><td>${esc(t.t)} <small style="color:var(--tx2)">${t.y}</small><br><small style="color:${win.length ? '#b8860b' : 'var(--tx2)'}">${win.length ? '🏆 ' + win.map(c => AWARDS[c]).join(', ') : 'w konkursie / nominacja'}${on ? ' · ▶︎ na Twoich serwisach' : ''}</small></td><td>${mine ? `Ty <b>${mine.r}</b>` : `<b>${fmt(S.preds.get(t.id))}</b>`}</td></tr>`;
+    }).join('')}</table>`;
+  };
+  body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">Przewodnik festiwalowy</h2>
+    <div class="note">Filmy z ostatnich edycji (od ${y0}) – laureaci na górze, potem wg dopasowania do Ciebie. Gdy pojawią się nowe nagrody i nominacje, aplikacja dołączy je sama.</div>
+    ${FEST.map(sec).join('')}`;
+  $('#sheet').hidden = false;
+}
+
+/* ================================================================== 11. POWIADOMIENIA */
+function notifEvents() {
+  const ev = [], cut14 = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10), cut21 = new Date(Date.now() - 21 * 864e5).toISOString().slice(0, 10), now = today();
+  const subs = myServices(), svcName = p => ((provInfo(p) || [])[0] || 'serwis');
+  for (const t of S.cat) {
+    const mine = S.myRatings.get(t.id), want = S.want.has(t.id);
+    if (typ(t) === 't' && t.ns && t.ns >= cut21 && t.ns <= now && ((mine && mine.r >= 7) || want)) ev.push({ k: `ns|${t.id}|${t.ns}`, d: t.ns, id: t.id, ic: '📺', txt: `Nowy sezon: ${t.t}`, sub: mine ? `oceniłeś go na ${mine.r}` : 'z listy „Chcę zobaczyć”' });
+    if (want && !mine) {
+      const on = subs.filter(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]));
+      const W = S.local.wantSvc = S.local.wantSvc || {}, was = W[t.id];
+      if (was && on.some(s => !was.includes(s))) ev.push({ k: `want|${t.id}|${on.join(',')}`, d: now, id: t.id, ic: '▶︎', txt: `${t.t} – już do obejrzenia`, sub: 'na ' + on.filter(s => !was.includes(s)).map(svcName).join(', ') });
+      W[t.id] = on;
+    }
+    if (!mine && !S.local.hidden[t.id] && (S.preds.get(t.id) || 0) >= 8.3 && !tasteBlocked(t)) {
+      const n = newOnServices(t, 14); if (n) ev.push({ k: `new|${t.id}|${n.d}`, d: n.d, id: t.id, ic: '✦', txt: `${t.t} – ${fmt(S.preds.get(t.id))} dla Ciebie`, sub: n.l });
+    }
+  }
+  saveLocal();
+  return ev.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 40);
+}
+function updateBell() {
+  const ev = S.notif = notifEvents(), seen = S.local.notifSeen || {}, n = ev.filter(e => !seen[e.k]).length;
+  const c = $('#bellCount'); if (c) { c.hidden = !n; c.textContent = n; }
+  try { if (navigator.setAppBadge) n ? navigator.setAppBadge(n) : navigator.clearAppBadge(); } catch (e) { /* brak */ }
+}
+function openBell() {
+  const ev = S.notif || [], seen = S.local.notifSeen = S.local.notifSeen || {};
+  const body = $('#sheet .sheet-body'); body.dataset.id = '';
+  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">Powiadomienia</h2>
+    ${ev.length ? `<div class="list">${ev.map(e => `<button class="card notif${seen[e.k] ? '' : ' unread'}" data-id="${e.id}"><div class="nic">${e.ic}</div><div class="info"><div class="ttl">${esc(e.txt)}</div><div class="sub">${esc(e.sub)} · ${dpl(e.d)}</div></div></button>`).join('')}</div>`
+      : `<div class="note">Na razie nic nowego. Dam znać o: nowych sezonach seriali, które oceniłeś na 7+, tytułach z „Chcę zobaczyć”, które trafiły na Twoje serwisy, i nowościach z dopasowaniem 8,3+.</div>`}
+    ${perm === 'default' && 'setAppBadge' in navigator ? `<div class="btn-row" style="margin-top:12px"><button class="btn" data-badge>Pokazuj liczbę na ikonie aplikacji</button></div>` : ''}
+    <div class="note" style="margin-top:10px">Sprawdzam przy każdym otwarciu aplikacji (dane odświeżają się 3 razy dziennie).</div>`;
+  ev.forEach(e => seen[e.k] = today());
+  saveLocal(); $('#sheet').hidden = false; setTimeout(updateBell, 300);
+}
+
+/* ================================================================== 15. SYNCHRONIZACJA (prywatny Gist na Twoim koncie GitHub) */
+const SYNC_KEY = 'kinoteka.sync', SYNC_FILE = 'kinoteka.json', SYNC_DESC = 'Kinoteka – synchronizacja (prywatne)';
+const SYNC_SKIP = ['predlog', 'filters', 'tune', 'fwSnap', 'opened', 'notifSeen', 'wantSvc', 'seeds', 'ms'];
+function syncCfg() { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (e) { return null; } }
+function syncSave(c) { try { c ? localStorage.setItem(SYNC_KEY, JSON.stringify(c)) : localStorage.removeItem(SYNC_KEY); } catch (e) { /* brak */ } }
+async function gh(path, opt = {}) {
+  const c = syncCfg();
+  const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + c.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
+  if (!r.ok) throw new Error(r.status);
+  return r.status === 204 ? null : r.json();
+}
+function syncPayload() { const o = {}; for (const [k, v] of Object.entries(S.local)) if (!SYNC_SKIP.includes(k)) o[k] = v; return o; }
+let syncBusy = false, syncT;
+async function syncNow(silent) {
+  const c = syncCfg(); if (!c || !c.token || syncBusy) return;
+  syncBusy = true;
+  try {
+    if (!c.gist) {
+      const list = await gh('/gists?per_page=100'); const g = list.find(x => x.description === SYNC_DESC && x.files[SYNC_FILE]);
+      c.gist = g ? g.id : (await gh('/gists', { method: 'POST', body: JSON.stringify({ description: SYNC_DESC, public: false, files: { [SYNC_FILE]: { content: JSON.stringify(syncPayload()) } } }) })).id;
+      syncSave(c);
+    }
+    const g = await gh('/gists/' + c.gist), f = g.files[SYNC_FILE];
+    let remote = {}; try { remote = JSON.parse(f.truncated ? await (await fetch(f.raw_url)).text() : f.content || '{}'); } catch (e) { remote = {}; }
+    const before = JSON.stringify([S.local.ratings, S.local.want, S.local.hidden, S.local.taste]);
+    Object.assign(S.local, mergeLocal(S.local, remote));
+    const after = JSON.stringify([S.local.ratings, S.local.want, S.local.hidden, S.local.taste]);
+    const out = JSON.stringify(syncPayload());
+    if (out !== JSON.stringify(remote)) await gh('/gists/' + c.gist, { method: 'PATCH', body: JSON.stringify({ files: { [SYNC_FILE]: { content: out } } }) });
+    c.last = new Date().toISOString(); c.err = null; syncSave(c);
+    try { localStorage.setItem(LS_KEY, JSON.stringify(S.local)); } catch (e) { /* brak */ }
+    if (before !== after) { for (const t of S.cat) t._rh = null; mergeRatings(); buildModel(); render(); }
+  } catch (e) {
+    c.err = String(e.message || e); syncSave(c);
+    if (!silent) alert(c.err === '401' ? 'Token nie działa – wklej nowy.' : 'Synchronizacja nie powiodła się (' + c.err + '). Spróbuję ponownie później.');
+  } finally { syncBusy = false; }
+}
+function syncSoon() { if (!syncCfg()) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(true), 4000); }
+function syncHTML() {
+  const c = syncCfg();
+  return `<div class="section-h">Synchronizacja między urządzeniami</div>
+  ${c ? `<div class="note">✓ Włączona${c.last ? ` · ostatnio ${new Date(c.last).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}${c.err ? ` · <span class="bad">błąd ${esc(c.err)}</span>` : ''}. Oceny, listy, odrzucenia i reguły gustu są zapisywane w prywatnym schowku (Gist) na Twoim koncie GitHub i łączone na każdym urządzeniu, gdzie wkleisz ten sam klucz.</div>
+    <div class="btn-row"><button class="btn gold" data-sync="now">Synchronizuj teraz</button><button class="btn" data-sync="off">Wyłącz na tym urządzeniu</button></div>`
+  : `<div class="note">Dzięki temu oceny z aplikacji na iPhonie, w Safari i na komputerze będą zawsze takie same. Dane trafiają do prywatnego schowka na Twoim koncie GitHub – nikt poza Tobą go nie widzi.</div>
+    <ol class="steps"><li>Otwórz <a href="https://github.com/settings/tokens/new?scopes=gist&description=Kinoteka%20sync" target="_blank" rel="noopener">GitHub → nowy klucz</a> (zaloguj się jako fbojdo). Zaznaczone jest tylko „gist”. Ustaw „Expiration”: No expiration i kliknij „Generate token”.</li>
+    <li>Skopiuj klucz (zaczyna się od ghp_) i wklej poniżej. Zrób to raz na każdym urządzeniu i w Safari.</li></ol>
+    <input id="syncTok" class="search" type="password" placeholder="Wklej klucz ghp_…" autocomplete="off">
+    <div class="btn-row" style="margin-top:8px"><button class="btn gold" data-sync="on">Włącz synchronizację</button></div>`}`;
+}
+
+/* ================================================================== 18. TWÓJ ROK W KINIE */
+function yearHTML() {
+  const all = [...S.myRatings.entries()].map(([id, r]) => ({ t: S.byId.get(id), r: r.r, d: r.date || '' })).filter(x => x.t && x.d > '2001');
+  const years = [...new Set(all.map(x => x.d.slice(0, 4)))].sort().reverse();
+  if (!years.length) return '<div class="empty">Brak ocen z datami.</div>';
+  const Y = S.yearSel && years.includes(S.yearSel) ? S.yearSel : years[0];
+  const R = all.filter(x => x.d.startsWith(Y)), P = all.filter(x => x.d.startsWith(String(+Y - 1)));
+  const mean = a => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
+  const films = R.filter(x => typ(x.t) === 'm'), series = R.length - films.length;
+  const hours = Math.round(films.reduce((a, x) => a + (x.t.len || 0), 0) / 60);
+  const best = R.slice().sort((a, b) => b.r - a.r || (quality(b.t) || 0) - (quality(a.t) || 0)).slice(0, 5);
+  const top = (fn) => { const c = {}; R.forEach(x => fn(x).forEach(k => k && (c[k] = c[k] || []).push(x.r))); return Object.entries(c).sort((a, b) => b[1].length - a[1].length || mean(b[1]) - mean(a[1]))[0]; };
+  const dir = top(x => (x.t.d || []).slice(0, 1)), gen = top(x => (x.t.g || []).map(String)), ctr = top(x => (x.t.c || []).slice(0, 1));
+  const cr = R.filter(x => quality(x.t)).map(x => ({ ...x, diff: x.r - quality(x.t) })).sort((a, b) => b.diff - a.diff);
+  const months = Array.from({ length: 12 }, (_, i) => R.filter(x => +x.d.slice(5, 7) === i + 1).length), mx = Math.max(1, ...months);
+  const oldest = R.filter(x => x.t.y).sort((a, b) => a.t.y - b.t.y)[0];
+  const tile = (v, l) => `<div class="st-tile"><b>${v}</b><span>${l}</span></div>`;
+  const delta = P.length ? ` (${R.length >= P.length ? '+' : '−'}${Math.abs(R.length - P.length)} vs ${+Y - 1})` : '';
+  return `<div class="f-chips" style="margin:0 0 12px">${years.slice(0, 8).map(y => `<button class="chip${y === Y ? ' on' : ''}" data-year="${y}">${y}</button>`).join('')}</div>
+  <div class="yr-hero"><span>Twój ${Y} w kinie</span><b>${R.length}</b><em>ocenionych tytułów${delta}</em></div>
+  <div class="st-tiles">${tile(films.length, 'filmów')}${tile(series, 'seriali')}${tile(hours + ' h', 'filmów na ekranie')}${tile(fmt(mean(R.map(x => x.r)), 2), 'średnia ocena' + (P.length ? ` (${fmt(mean(P.map(x => x.r)))} rok wcześniej)` : ''))}${tile(Math.round(R.filter(x => x.r >= 9).length / Math.max(1, R.length) * 100) + '%', 'ocen 9–10')}${tile(oldest ? oldest.t.y : '–', 'najstarszy film')}</div>
+  <div class="section-h">Twoja piątka roku</div>${list(best.map(x => x.t), 'mine')}
+  <div class="section-h">Najczęściej</div><table class="mini">
+    ${dir ? `<tr><td>Reżyser</td><td><b>${esc(dir[0])}</b></td><td>${dir[1].length}× · śr. ${fmt(mean(dir[1]))}</td></tr>` : ''}
+    ${gen ? `<tr><td>Gatunek</td><td><b>${esc(genreName(gen[0]))}</b></td><td>${gen[1].length}× · śr. ${fmt(mean(gen[1]))}</td></tr>` : ''}
+    ${ctr ? `<tr><td>Kraj</td><td><b>${esc(COUNTRY[ctr[0]] || ctr[0])}</b></td><td>${ctr[1].length}× · śr. ${fmt(mean(ctr[1]))}</td></tr>` : ''}</table>
+  ${cr.length ? `<div class="section-h">Zaskoczenie i rozczarowanie roku</div><table class="mini">
+    <tr class="row-link" data-id="${cr[0].t.id}"><td>▲ ${esc(cr[0].t.t)}</td><td>portale ${fmt(quality(cr[0].t))}</td><td class="good">Ty ${cr[0].r}</td></tr>
+    <tr class="row-link" data-id="${cr.at(-1).t.id}"><td>▼ ${esc(cr.at(-1).t.t)}</td><td>portale ${fmt(quality(cr.at(-1).t))}</td><td class="bad">Ty ${cr.at(-1).r}</td></tr></table>` : ''}
+  <div class="section-h">Miesiąc po miesiącu</div>
+  <div class="sdist">${months.map((n, i) => `<div title="${n}"><span class="dn">${n || ''}</span><i style="height:${n ? Math.max(3, n / mx * 100) : 0}%"></i><b>${'SLMKMCLSWPLG'[i]}</b></div>`).join('')}</div>
+  <div class="note" style="margin-top:8px">Według daty wystawienia oceny (Filmweb + aplikacja). Godziny liczone tylko dla filmów.</div>`;
+}

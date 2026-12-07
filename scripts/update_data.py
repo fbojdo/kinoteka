@@ -30,6 +30,8 @@ MIN_VOTES_MOVIE = int(os.environ.get("MIN_VOTES_MOVIE", "700"))
 MIN_VOTES_TV = int(os.environ.get("MIN_VOTES_TV", "250"))
 OMDB_DAILY = int(os.environ.get("OMDB_DAILY", "950"))
 FW_RATING_DAILY = int(os.environ.get("FW_RATING_DAILY", "4000"))
+FW_SEARCH_DAILY = int(os.environ.get("FW_SEARCH_DAILY", "700"))
+FW_DESC_DAILY = int(os.environ.get("FW_DESC_DAILY", "1500"))
 TMDB_REFRESH_DAYS = 7
 NOW = int(time.time())
 START = time.time()
@@ -229,6 +231,7 @@ def tmdb_details(key):
         title, otitle = d.get("name"), d.get("original_name")
         imdb = d.get("external_ids", {}).get("imdb_id")
     overview = d.get("overview") or ""
+    ovl = "pl" if overview else None
     if not overview:
         for t in d.get("translations", {}).get("translations", []):
             if t.get("iso_639_1") == "en":
@@ -250,7 +253,7 @@ def tmdb_details(key):
         "p": d.get("poster_path"), "bd": d.get("backdrop_path"), "c": [c.get("iso_3166_1") for c in d.get("production_countries", [])] or d.get("origin_country", []),
         "lang": d.get("original_language"), "d": directors, "w": writers, "a": cast, "k": kw[:25],
         "pv": providers, "imdb": imdb, "tr": round(d.get("vote_average") or 0, 1), "tv": d.get("vote_count") or 0,
-        "pop": round(d.get("popularity") or 0, 1), "ov": overview,
+        "pop": round(d.get("popularity") or 0, 1), "ov": overview, "_ovl": ovl,
         "seasons": d.get("number_of_seasons") if kind == "tv" else None,
         "rd": (d.get("release_date") if kind == "movie" else d.get("first_air_date")) or None,
         "ns": (max([x.get("air_date") or "" for x in d.get("seasons") or [] if (x.get("season_number") or 0) > 0 and (x.get("air_date") or "9") <= time.strftime("%Y-%m-%d")] or [""]) or None) if kind == "tv" else None,
@@ -565,6 +568,28 @@ def main():
     if not base:
         st["pvseen_base"] = today
     keys |= set(svc_found)
+    # 3b. Świeże filmy festiwalowe (Cannes, Wenecja, Berlinale, Oscary, EFA) – często mają jeszcze mało głosów w TMDB
+    fest = st.setdefault("festkeys", {})
+    if NOW - st.get("fest_ts", 0) > 3 * 86400:
+        rows = wd_query("""SELECT DISTINCT ?imdb WHERE {
+  { ?item wdt:P1411 ?aw } UNION { ?item wdt:P166 ?aw }
+  ?aw rdfs:label ?l . FILTER(LANG(?l) = "en")
+  FILTER(REGEX(?l, "^(Palme d.Or|Golden Lion|Golden Bear|Academy Award for Best Picture|Academy Award for Best International Feature Film|European Film Award for Best Film|Grand Prix [(]Cannes|Silver Bear|Silver Lion|Jury Prize [(]Cannes)"))
+  ?item wdt:P577 ?d . FILTER(YEAR(?d) >= """ + str(time.gmtime(NOW).tm_year - 2) + """)
+  ?item wdt:P345 ?imdb .
+}""")
+        if rows is not None:
+            st["fest_ts"] = NOW
+            for r in rows:
+                im = r["imdb"]["value"]
+                if im not in fest:
+                    fest[im] = None
+    for im in [i for i, v in fest.items() if v is None][:150]:
+        if time_left() < 40:
+            break
+        fest[im] = tmdb_find_imdb(im) or ""
+    keys |= {v for v in fest.values() if v}
+    log("Festiwale: filmów", sum(1 for v in fest.values() if v))
     log(f"Serwisy: tytułów {len(svc_found)}, nowo zauważonych w serwisie dziś: {sum(1 for v in seen.values() if v == today)}")
     if len(keys) < 50 and titles:  # awaria TMDB – nie kasuj katalogu
         keys |= set(titles)
@@ -637,6 +662,42 @@ def main():
             fw_ids[k] = wd[t["imdb"]]["fw"]
     for fid, k in fwmap.items():
         fw_ids.setdefault(k, fid)
+    # 5b. Tytuły bez identyfikatora Filmwebu – szukaj w Filmwebie (tytuł + typ + rok)
+    fws = st.setdefault("fwsearch", {})   # key -> [fid lub "", ts]
+    def norm(x):
+        return re.sub(r"[^a-z0-9]+", "", (x or "").lower())
+    def find_fw(k):
+        t = titles[k]; want = "serial" if k[0] == "t" else "film"; y = t.get("y")
+        if not y:
+            return k, ""
+        qs = [q for q in dict.fromkeys([t.get("ot") or t.get("t"), t.get("t")]) if q]
+        for q in qs:
+            r = fw_get("/live/search?query=" + urllib.parse.quote(q))
+            if r is None:
+                return k, None
+            for h in [h for h in r.get("searchHits", []) if h.get("type") == want][:3]:
+                inf = fw_info(h["id"])
+                if not inf or not inf.get("year"):
+                    continue
+                dy = abs(inf["year"] - y)
+                if dy == 0 or (dy == 1 and norm(h.get("matchedTitle")) in (norm(t.get("ot")), norm(t.get("t")))):
+                    return k, str(h["id"])
+        return k, ""
+    need = [k for k in keys if k in titles and k not in fw_ids and (k not in fws or (not fws[k][0] and NOW - fws[k][1] > 60 * 86400))]
+    need.sort(key=lambda k: -(titles[k].get("pop") or 0))
+    found = 0
+    for i in range(0, min(len(need), FW_SEARCH_DAILY), 100):
+        if time_left() < 30:
+            break
+        for k, fid in pmap(find_fw, need[i:i + 100], 4):
+            if fid is None:
+                continue
+            fws[k] = [fid, NOW]
+            found += bool(fid)
+    for k, (fid, _) in fws.items():
+        if fid:
+            fw_ids.setdefault(k, fid)
+    log(f"Filmweb wyszukiwanie: sprawdzono {min(len(need), FW_SEARCH_DAILY)}, znaleziono {found}, łącznie z Filmwebem {len(fw_ids)}")
     fw_todo = [f for f in set(fw_ids.values()) if f not in fwr or NOW - fwr[f].get("_ts", 0) > 14 * 86400]
     fw_todo.sort(key=lambda f: fwr.get(f, {}).get("_ts", 0))
     fw_todo = fw_todo[:FW_RATING_DAILY]
@@ -651,6 +712,24 @@ def main():
         for f, v in pmap(get_fwr, fw_todo[i:i + 100], 4):
             if v.get("r") or time_left() > 3:   # nie zapisuj pustych wyników z odcięcia budżetu
                 fwr[f] = v
+
+    # 6a. Polskie opisy z Filmwebu dla tytułów bez polskiego opisu w TMDB
+    fwd = st.setdefault("fwdesc", {})
+    def is_pl(t):
+        ov = t.get("ov") or ""
+        return t.get("_ovl") == "pl" or bool(re.search("[ąćęłńśźż]", ov))
+    dtodo = [k for k in fw_ids if k in titles and not is_pl(titles[k]) and fw_ids[k] not in fwd]
+    dtodo.sort(key=lambda k: -(titles[k].get("pop") or 0))
+    def get_desc(k):
+        r = fw_get(f"/film/{fw_ids[k]}/description")
+        return fw_ids[k], (r or {}).get("synopsis") if r is not None else None
+    for i in range(0, min(len(dtodo), FW_DESC_DAILY), 100):
+        if time_left() < 22:
+            break
+        for f, syn in pmap(get_desc, dtodo[i:i + 100], 4):
+            if syn is not None or time_left() > 3:
+                fwd[f] = (syn or "").strip()
+    log("Filmweb opisy: pobrano", min(len(dtodo), FW_DESC_DAILY), "brakujących przed:", len(dtodo))
 
     # 6b. Krytycy Filmwebu – 10 najbliższych Twoim ocenom + ich głosy
     crit_top, crit_per = [], {}
@@ -720,7 +799,11 @@ def main():
         if k.startswith("m") and k[1:] in cfmap:
             o["cf"], o["cfs"] = cfmap[k[1:]]
         catalog.append(o)
-        overviews.setdefault(str(hash_shard(k)), {})[k] = t.get("ov", "")
+        ovt = t.get("ov", "")
+        fdesc = st.get("fwdesc", {}).get(fw_ids.get(k) or "")
+        if fdesc and not (t.get("_ovl") == "pl" or re.search("[ąćęłńśźż]", ovt or "")):
+            ovt = fdesc
+        overviews.setdefault(str(hash_shard(k)), {})[k] = ovt
     used_kw = {str(x) for o in catalog for x in o.get("k", [])}
     meta = {
         "updated": time.strftime("%Y-%m-%d %H:%M", time.gmtime()) + " UTC",
