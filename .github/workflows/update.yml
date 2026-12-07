@@ -9,7 +9,7 @@ on:
     paths-ignore: ["state/**", "README.md"]
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -32,6 +32,15 @@ jobs:
           restore-keys: |
             kinoteka-st2-
             kinoteka-state-44999661756
+
+      - name: Wczytaj stan z gałęzi „state” (pewniejsze niż cache)
+        run: |
+          mkdir -p state
+          if git fetch --depth 1 origin state 2>/dev/null; then
+            git show FETCH_HEAD:state.json.gz > state/state.json.gz.new && mv state/state.json.gz.new state/state.json.gz && echo "Stan z gałęzi state: $(du -h state/state.json.gz | cut -f1)" || echo "Nie udało się wczytać stanu z gałęzi"
+          else
+            echo "Brak gałęzi state – używam cache"
+          fi
 
       - uses: actions/setup-python@v5
         with:
@@ -63,6 +72,17 @@ jobs:
         with:
           path: state
           key: kinoteka-st2-${{ github.run_id }}
+
+      - name: Zapisz stan w gałęzi „state”
+        if: always() && hashFiles('state/state.json.gz') != ''
+        run: |
+          set -e
+          tmp=$(mktemp -d); cp state/state.json.gz "$tmp/"
+          cd "$tmp" && git init -q && git checkout -q -b state
+          git config user.name "kinoteka-bot"; git config user.email "kinoteka-bot@users.noreply.github.com"
+          git add state.json.gz && git commit -qm "Stan danych $(date -u +%F\ %H:%M)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" state:state
+          echo "Stan zapisany: $(du -h state.json.gz | cut -f1)"
 
       - name: Złóż stronę
         run: |

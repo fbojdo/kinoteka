@@ -736,7 +736,22 @@ def main():
         for i in [i for i, v in om.items() if set(v) == {"_ts"}]:
             del om[i]
         st["om_ver"] = 2
-    if OMDB_KEY:
+    def omdb_probe():   # jedno zapytanie: czy klucz działa (OMDb zwraca 401 z opisem błędu)
+        try:
+            with urllib.request.urlopen(f"https://www.omdbapi.com/?i=tt0111161&apikey={OMDB_KEY}", timeout=20) as r:
+                return json.loads(r.read()).get("Response") == "True", ""
+        except urllib.error.HTTPError as e:
+            try:
+                return False, json.loads(e.read()).get("Error", str(e.code))
+            except Exception:
+                return False, str(e.code)
+        except Exception as e:
+            return False, "sieć: " + type(e).__name__
+    ok_key, why = omdb_probe() if OMDB_KEY else (False, "")
+    if OMDB_KEY and not ok_key:
+        STATUS["omdb"] = {"error": why or "klucz odrzucony"}
+        log("OMDb: klucz nie działa –", why)
+    if OMDB_KEY and ok_key:
         day = time.strftime("%Y-%m-%d", time.gmtime(NOW))
         used = st.get("om_day", {}).get(day, 0)
         left = max(0, OMDB_DAILY - used)
