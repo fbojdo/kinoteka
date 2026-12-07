@@ -1130,13 +1130,14 @@ function card(t, mode) {
   const nsb = nsv ? `<span class="aw nsv">✦ ${esc(nsv.l)} · ${dpl(nsv.d)}</span>` : '';
   const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 5)
     .map(([id]) => { const pi = provInfo(id); return pi?.[1] ? `<img src="${IMG}w45${pi[1]}" alt="${esc(pi[0])}" title="${esc(pi[0])}" loading="lazy">` : ''; }).join('');
+  const avb = mode === 'want' ? availBadge(t) : '';
   const why = mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
     : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span></div>` : '';
   return `<button class="card" data-id="${t.id}">
     <div class="poster" ${poster}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">${esc(meta)}</div>
-      ${nsb}${why ? `<div class="why">${esc(why)}</div>` : aw}
+      ${nsb}${avb}${why ? `<div class="why">${esc(why)}</div>` : aw}
       <div class="scores">${sc.join('')}</div>${provs ? `<div class="provs">${provs}</div>` : ''}</div>${right}</button>`;
 }
 
@@ -1156,6 +1157,20 @@ function myServices() {
   if (S.local.subs && S.local.subs.length) return S.local.subs.map(String);
   const P = S.meta.providers || {}, out = Object.keys(P).filter(id => /^(netflix|hbo max|max|apple tv\+|apple tv plus)$/i.test(String((P[id] || [])[0] || '').trim()));
   return out.length ? out : ['8', '1899', '350'];
+}
+function availInfo(t) {   // dostępność na Twoich serwisach / w streamingu / do wypożyczenia
+  const pv = t.pv || {}, mine = myServices(), name = id => provInfo(id)?.[0] || id;
+  const my = mine.filter(id => pv[id] && 'sfa'.includes(pv[id])).map(name);
+  const other = Object.keys(pv).filter(id => 'sfa'.includes(pv[id]) && !mine.includes(id)).sort((a, b) => (provInfo(a)?.[2] ?? 99) - (provInfo(b)?.[2] ?? 99)).map(name);
+  const rent = Object.keys(pv).some(id => 'rb'.includes(pv[id]));
+  return { my, other, rent, k: my.length ? 'mine' : other.length ? 'stream' : rent ? 'rent' : 'none' };
+}
+function availBadge(t) {
+  const A = availInfo(t);
+  if (A.k === 'mine') return `<span class="avl mine">▶ U Ciebie: ${esc(A.my.join(', '))}</span>`;
+  if (A.k === 'stream') return `<span class="avl other">Nie na Twoich serwisach · jest na: ${esc(A.other.slice(0, 2).join(', '))}${A.other.length > 2 ? ` +${A.other.length - 2}` : ''}</span>`;
+  if (A.k === 'rent') return `<span class="avl none">Tylko do wypożyczenia lub kupienia</span>`;
+  return `<span class="avl none">Teraz niedostępne w streamingu w Polsce</span>`;
 }
 function newOnServices(t, days = 31) {
   const on = myServices().filter(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p])); if (!on.length) return null;
@@ -1217,7 +1232,7 @@ function viewRec() {
     html += `<button class="quick" data-fest style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)">🏆</i><div><b>Przewodnik festiwalowy</b><span>Cannes, Wenecja, Berlinale, Oscary – ostatnie edycje, ułożone dla Ciebie</span></div></button>`;
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
     html += shelf('Na Twoich serwisach', pick(mineSubs, 12));
-    html += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)), 12));
+    html += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)).sort((a, b) => (availInfo(a).k === 'mine' ? 0 : 1) - (availInfo(b).k === 'mine' ? 0 : 1)), 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
     html += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
     html += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
     html += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
@@ -1240,7 +1255,7 @@ function viewBrowse() {
   $('#view').innerHTML = `<div class="note">${items.length.toLocaleString('pl')} tytułów</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
-const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'match' };
+const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'match', av: '' };
 function mineTabs(sub) {
   return `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['critics', 'Moi krytycy'], ['hidden', 'Ukryte'], ['unmatched', 'Niedopasowane'], ['backup', 'Kopia zapasowa']]
     .map(([k, l]) => `<button class="chip${sub === k ? ' on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>`;
@@ -1257,8 +1272,8 @@ function mineControls(sub) {
   const rys = sub === 'rated' ? cnt(t => { const d = S.myRatings.get(t.id)?.date; return [d && d > '2001' ? d.slice(0, 4) : null]; }).sort((a, b) => b[0] - a[0]).map(([k, n]) => [k, `ocenione w ${k} (${n})`]) : [];
   const sorts = sub === 'rated'
     ? [['date', 'Ostatnio ocenione'], ['dateAsc', 'Najdawniej ocenione'], ['rDesc', 'Moja ocena: najwyższe'], ['rAsc', 'Moja ocena: najniższe'], ['yDesc', 'Rok produkcji: najnowsze'], ['yAsc', 'Rok produkcji: najstarsze'], ['portal', 'Ocena portali: najwyższe'], ['above', 'Oceniam wyżej niż widzowie'], ['below', 'Oceniam niżej niż widzowie'], ['pred', 'Trafność prognozy: największy błąd'], ['len', 'Długość: najdłuższe'], ['title', 'Tytuł A–Z']]
-    : [['match', 'Dopasowanie do mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['len', 'Długość: najkrótsze'], ['title', 'Tytuł A–Z']];
-  const active = ['type', 'genre', 'region', 'country', 'decade', 'ry', 'src', 'q'].some(k => M[k] && M[k] !== 'all') || M.rates.length;
+    : [['match', 'Dopasowanie do mnie'], ['avail', 'Najpierw dostępne u mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['len', 'Długość: najkrótsze'], ['title', 'Tytuł A–Z']];
+  const active = ['type', 'genre', 'region', 'country', 'decade', 'ry', 'src', 'q', 'av'].some(k => M[k] && M[k] !== 'all') || M.rates.length;
   return `<div class="mpanel">
     <input id="mq" class="search" type="search" placeholder="${sub === 'rated' ? 'Szukaj w ocenach: tytuł, reżyser, aktor…' : 'Szukaj na liście…'}" value="${esc(M.q || '')}" autocomplete="off">
     <div class="mrow"><span class="mlab">Sortuj</span>${sel(sub === 'rated' ? 'sort' : 'wsort', sorts)}</div>
@@ -1266,6 +1281,7 @@ function mineControls(sub) {
     <div class="mctl">${sel('type', [['all', 'Filmy i seriale'], ['m', 'Filmy'], ['t', 'Seriale']])}
       ${sel('genre', [['', 'Gatunek'], ...genres])}${sel('decade', [['', 'Dekada'], ...decs])}
       ${sel('country', [['', 'Kraj'], ...ctry])}${sel('region', [['', 'Region'], ...regs])}
+      ${sub === 'want' ? sel('av', [['', 'Dostępność'], ['mine', 'Na moich serwisach'], ...myServices().map(id => ['p' + id, 'Tylko ' + (provInfo(id)?.[0] || id)]), ['stream', 'Gdziekolwiek w streamingu'], ['other', 'Na innych serwisach'], ['off', 'Niedostępne w streamingu']]) : ''}
       ${sub === 'rated' ? sel('ry', [['', 'Rok oceny'], ...rys]) + sel('src', [['', 'Źródło'], ['fw', 'Z Filmwebu'], ['app', 'Z aplikacji']]) : ''}</div>
     ${active ? `<button class="linkbtn" data-msreset style="margin:2px 0 0">✕ Wyczyść filtry</button>` : ''}
   </div>`;
@@ -1278,6 +1294,7 @@ function mineFilter(items, sub) {
   items = items.filter(t => (M.type === 'all' || typ(t) === M.type) && (!M.genre || (t.g || []).includes(+M.genre)) && (!M.region || regionOf(t) === M.region)
     && (!M.country || (t.c || [])[0] === M.country) && (!M.decade || (t.y && Math.floor(t.y / 10) * 10 === +M.decade))
     && (!q || hay(t).includes(q))
+    && (sub !== 'want' || !M.av || (() => { const A = availInfo(t); return M.av === 'mine' ? A.k === 'mine' : M.av === 'stream' ? A.k === 'mine' || A.k === 'stream' : M.av === 'other' ? A.k === 'stream' : M.av === 'off' ? A.k === 'rent' || A.k === 'none' : M.av[0] === 'p' ? 'sfa'.includes((t.pv || {})[M.av.slice(1)] || '-') : true; })())
     && (sub !== 'rated' || ((!band || (R(t.id).r >= band[0] && R(t.id).r <= band[1])) && (!M.rates.length || M.rates.includes(R(t.id).r))
       && (!M.ry || (R(t.id).date || '').startsWith(M.ry)) && (!M.src || (M.src === 'app' ? R(t.id).src === 'app' : R(t.id).src !== 'app')))));
   const crowd = t => R(t.id).r - (quality(t) || R(t.id).r);
@@ -1288,7 +1305,8 @@ function mineFilter(items, sub) {
     yDesc: (a, b) => (b.y || 0) - (a.y || 0), yAsc: (a, b) => (a.y || 9999) - (b.y || 9999), title: (a, b) => a.t.localeCompare(b.t, 'pl'),
     above: (a, b) => crowd(b) - crowd(a), below: (a, b) => crowd(a) - crowd(b), portal: (a, b) => (quality(b) || 0) - (quality(a) || 0),
     pred: (a, b) => perr(b) - perr(a), len: sub === 'rated' ? (a, b) => (b.len || 0) - (a.len || 0) : (a, b) => (a.len || 999) - (b.len || 999),
-    match: (a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0), fw: (a, b) => (b.fr || 0) - (a.fr || 0),
+    match: (a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0),
+    avail: (a, b) => { const o = { mine: 0, stream: 1, rent: 2, none: 3 }; return o[availInfo(a).k] - o[availInfo(b).k] || (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0); }, fw: (a, b) => (b.fr || 0) - (a.fr || 0),
   }[sub === 'rated' ? M.sort : M.wsort] || ((a, b) => 0);
   return items.sort(f);
 }
@@ -1340,7 +1358,10 @@ function viewMine() {
     html += `<div class="note">${items.length} z ${S.myRatings.size} ocen · średnia ${fmt(avg)} · źródło: Filmweb (${esc(S.me.user)})${Object.keys(S.local.ratings).length ? ' + oceny z aplikacji' : ''}</div>`;
   } else if (sub === 'want') {
     items = mineFilter([...S.want].map(id => S.byId.get(id)).filter(Boolean), 'want');
-    html += `<div class="note">${items.length} tytułów</div>`;
+    const all = [...S.want].map(id => S.byId.get(id)).filter(Boolean), nm = all.filter(t => availInfo(t).k === 'mine').length;
+    const svc = myServices().map(id => [provInfo(id)?.[0] || id, all.filter(t => 'sfa'.includes((t.pv || {})[id] || '-')).length]).filter(([, n]) => n);
+    html += `<div class="want-sum"><button data-avq="mine" class="${(S.local.ms || {}).av === 'mine' ? 'on' : ''}"><b>${nm}</b><span>na Twoich serwisach</span></button>${svc.map(([n, c]) => `<div><b>${c}</b><span>${esc(n)}</span></div>`).join('')}<div><b>${all.length}</b><span>na liście</span></div></div>
+      <div class="note">${items.length} tytułów${items.length !== all.length ? ' po filtrach' : ''}. Przy każdym widać, czy obejrzysz go na swoich serwisach.</div>`;
   } else if (sub === 'hidden') {
     items = Object.keys(S.local.hidden).filter(k => S.local.hidden[k]).map(id => S.byId.get(id)).filter(Boolean);
   } else {
@@ -1349,7 +1370,7 @@ function viewMine() {
       `<table class="mini">${um.map(r => `<tr><td>${esc(r.t || 'Filmweb #' + r.fw)}</td><td>${r.y || ''}</td><td>${r.r || ''}</td></tr>`).join('')}</table>`;
     return;
   }
-  $('#view').innerHTML = html + (items.length ? list(items, 'mine') : `<div class="empty">Pusto.</div>`);
+  $('#view').innerHTML = html + (items.length ? list(items, sub === 'want' ? 'want' : 'mine') : `<div class="empty">Pusto.</div>`);
 }
 
 /* Zaskoczenia po seansie: czy aplikacja wyprzedza Twoje oczekiwania (prognoza vs ocena tłumu) */
@@ -1872,7 +1893,7 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
   if (el.dataset.slOpen != null) { openSliders(); return; }
@@ -1885,6 +1906,8 @@ document.addEventListener('click', e => {
     return;
   }
   if (el.dataset.pickset) { const [k, v] = el.dataset.pickset.split(':'); S.pickA[k] = v; openPick(); return; }
+  if (el.dataset.avq) { const cur = (S.local.ms || {}).av; S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}, { av: cur === el.dataset.avq ? '' : el.dataset.avq }); saveLocal(); render(); return; }
+  if (el.dataset.wantall != null) { S.tab = 'mine'; S.mineTab = 'want'; S.limit = 40; window.scrollTo(0, 0); render(); return; }
   if (el.dataset.dna) { openDna(el.dataset.dna); return; }
   if (el.dataset.coll) { openColl(el.dataset.coll); return; }
   if (el.dataset.fest != null) { openFest(); return; }
