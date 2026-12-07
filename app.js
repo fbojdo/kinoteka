@@ -249,6 +249,7 @@ function dense(t) {
     zr != null ? zr - (zi ?? q) : 0, zm != null ? zm - (zi ?? q) : 0,    // krytycy vs publiczność
     heavinessRaw(t),
     critSignal(t) ?? 0, t.cra ? (t.cra - 6.5) / 1.2 : 0,
+    ...extraDense(t),
   ];
   return t._d;
 }
@@ -328,11 +329,13 @@ function train(samples, opt = {}) {
   // Krok 3: końcowa regresja na [gęste + grupy + kNN] z cechami LOO
   const X2 = samples.map((s, i) => [1, ...dense(s.t), ...groupScores(s.t, i).v]);
   const w2 = ridge(X2, samples.map(s => s.r), ridgeL, W);
-  const resid = samples.map((s, i) => s.r - dot(X2[i], w2)).filter((_, i) => samples[i].real !== false);
+  const gbK = opt.gb ?? GB;
+  const gb = gbK > 0 && samples.length >= 60 ? gbdtFit(X2, samples.map((s, i) => s.r - dot(X2[i], w2)), W) : null;
+  const resid = samples.map((s, i) => s.r - dot(X2[i], w2) - (gb ? gbK * gb(X2[i]) : 0)).filter((_, i) => samples[i].real !== false);
   const sigma = Math.sqrt(resid.reduce((a, x) => a + x * x, 0) / Math.max(1, resid.length));
   const predict = (t, self) => {
-    const gsr = groupScores(t, self);
-    const p = Math.max(1, Math.min(10, dot([1, ...dense(t), ...gsr.v], w2)));
+    const gsr = groupScores(t, self), x = [1, ...dense(t), ...gsr.v];
+    const p = Math.max(1, Math.min(10, dot(x, w2) + (gb ? gbK * gb(x) : 0)));
     // niepewność: mniej dowodów (podobnych ocenionych, znanych cech) => szerzej
     const unc = sigma * (0.6 + 0.8 / Math.sqrt(1 + gsr.evidence + gsr.contrib.length / 6));
     return { p, gsr, unc };
@@ -435,9 +438,9 @@ function trainingSamples(beforeDate) {
     const t = S.byId.get(id);
     const sp = (S.local.surp || {})[id];   // zaskoczenie po seansie: tytuł mówi o guście więcej, niż widać po etykietach
     const as = (S.local.aspects || {})[id], ag = as && as.length ? new Set(as.flatMap(a => ASPECTS[a]?.[1] || [])) : null;
-    if (t && (!beforeDate || (r.date || '') < beforeDate)) out.push({ t, r: r.r + (adj[id] || 0), date: r.date, id, ag, w: recencyW(r.date) * (sp ? 1.4 : sp === 0 ? 1.05 : 1) * (ag ? 1.15 : 1) });
+    if (t && (!beforeDate || (r.date || '') < beforeDate)) out.push({ t, r: r.r + (adj[id] || 0), r0: r.r, date: r.date, id, ag, w: recencyW(r.date) * (sp ? 1.4 : sp === 0 ? 1.05 : 1) * (ag ? 1.15 : 1) });
   }
-  return out;
+  return S.normEra ? eraNormalize(out) : out;
 }
 /** Słabe sygnały: „Chcę zobaczyć" (+) i „Nie dla mnie" (−) */
 function weakSamples(mu) {
@@ -471,6 +474,15 @@ function autotune(real) {
     if (!best || mae < best.mae) best = { key, scale, ridge: rl, mae };
   }
   best.half = tuneHalf(real);
+  // 2. skala ocen z epoki vs surowe oceny, 1. siła drzew (gradient boosting) – wybierane walidacją na Twoich ocenach
+  const lam = Object.fromEntries(Object.entries(BASE_LAMBDA).map(([k, v]) => [k, v * best.scale]));
+  const cv = (smp, gb) => { let err = 0, n = 0; for (let k = 0; k < 3; k++) { const test = smp.filter((_, i) => i % 3 === k), trn = smp.filter((_, i) => i % 3 !== k); const m = train(trn, { lambda: lam, ridge: best.ridge, gb }); for (const s of test) { err += Math.abs(m.predict(s.t).p - (s.r0 ?? s.r)); n++; } } return err / n; };
+  const prevNorm = S.normEra; const errs = {};
+  for (const norm of [false, true]) { S.normEra = norm; errs[norm] = cv(trainingSamples(), 0); }
+  best.norm = errs[true] < errs[false] - .005; S.normEra = best.norm;
+  const smp = trainingSamples(); best.gb = 0; let be = errs[best.norm];
+  for (const g of [.5, 1]) { const e = cv(smp, g); if (e < be - .005) { be = e; best.gb = g; } }
+  best.mae2 = be; S.normEra = prevNorm;
   S.local.tune = best; saveLocal();
   return best;
 }
@@ -478,6 +490,8 @@ function autotune(real) {
 function buildModel() {
   computeNorms();
   HALF = (S.local.tune && S.local.tune.half) || 4;
+  S.normEra = !!(S.local.tune && S.local.tune.norm); GB = (S.local.tune && S.local.tune.gb) || 0;
+  S._cv = null; S._colFirst = null; for (const t of S.cat) t._d = null;
   let real = trainingSamples();
   S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null;
   if (real.length < 15) { S.model = null; return; }
@@ -486,7 +500,8 @@ function buildModel() {
   LAMBDA = Object.fromEntries(Object.entries(BASE_LAMBDA).map(([k, v]) => [k, v * tune.scale]));
   RIDGE = tune.ridge;
   S.tune = tune;
-  if (tune.half && tune.half !== HALF) { HALF = tune.half; real = trainingSamples(); }
+  GB = tune.gb || 0;
+  if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra) { HALF = tune.half || HALF; S.normEra = !!tune.norm; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
   const m = train(samples);
   S.model = m; S.mu = mu;
@@ -530,21 +545,21 @@ function evaluate() {
   for (let k = 0; k < K; k++) {
     const test = shuffled.filter((_, i) => i % K === k), trn = shuffled.filter((_, i) => i % K !== k);
     const m = train([...trn, ...weak]);
-    for (const s of test) { const p0 = m.predict(s.t).p, q = quality(s.t); cvPairs.push([adjP(s.t, q ? Math.min(p0, q + 2.6) : p0), s.r, s, p0]); }
+    for (const s of test) { const p0 = m.predict(s.t).p, q = quality(s.t); cvPairs.push([adjP(s.t, q ? Math.min(p0, q + 2.6) : p0), s.r0 ?? s.r, s, p0]); }
   }
   res.cv = metrics(cvPairs);
   res.cvRaw = metrics(cvPairs.map(x => [x[3], x[1]]));
   res.cvMovie = metrics(cvPairs.filter(x => typ(x[2].t) === 'm'));
   res.cvTv = metrics(cvPairs.filter(x => typ(x[2].t) === 't'));
-  res.baseMean = metrics(all.map(s => [mu, s.r]));
-  const crowd = all.filter(s => s.t.fr || s.t.ir).map(s => [s.t.fr || s.t.ir, s.r]);
+  res.baseMean = metrics(all.map(s => [mu, s.r0 ?? s.r]));
+  const crowd = all.filter(s => s.t.fr || s.t.ir).map(s => [s.t.fr || s.t.ir, s.r0 ?? s.r]);
   const off = crowd.reduce((a, [p, r]) => a + (r - p), 0) / Math.max(1, crowd.length);
   res.baseCrowd = metrics(crowd.map(([p, r]) => [p + off, r]));
   const dated = all.filter(s => s.date && s.date > '2001').sort((a, b) => a.date.localeCompare(b.date));
   if (dated.length >= 40) {
     const cut = Math.floor(dated.length * .8);
     const m = train([...dated.slice(0, cut), ...weak]);
-    const pairs = dated.slice(cut).map(s => [adjP(s.t, m.predict(s.t).p), s.r, s]);
+    const pairs = dated.slice(cut).map(s => [adjP(s.t, m.predict(s.t).p), s.r0 ?? s.r, s]);
     res.time = metrics(pairs); res.timeFrom = dated[cut].date; res.timePairs = pairs;
   }
   const live = [];
@@ -641,7 +656,8 @@ function famPenalty(t) {
   return (share < .04 ? .9 * (.04 - share) / .04 : 0) + (votes < 15000 ? .3 : 0);
 }
 function rankRecs(items) {
-  const score = t => (S.preds.get(t.id) ?? 0) - .35 * ((S.unc && S.unc.get(t.id)) || 0) - famPenalty(t) + (t.pop > 30 ? .02 : 0);
+  const SL = S.local.sl || {}, risk = SL.risk || 0;
+  const score = t => (S.preds.get(t.id) ?? 0) - .35 * (1 - .4 * risk) * ((S.unc && S.unc.get(t.id)) || 0) - famPenalty(t) * (1 - .3 * risk) + (t.pop > 30 ? .02 : 0) + sliderAdj(t, SL);
   const sorted = items.map(t => [score(t), t]).sort((a, b) => b[0] - a[0]);
   const head = sorted.slice(0, 160), rest = sorted.slice(160).map(x => x[1]);
   const chosen = [], used = new Map();
@@ -1186,6 +1202,7 @@ function viewRec() {
     const rem = reminders();
     if (rem.length) html += `<div class="section-h">Obejrzałeś?</div><div class="list">${rem.map(t => `<div class="card"><div class="poster" ${t.p ? `style="background-image:url('${IMG}w185${t.p}')"` : ''}></div><div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">Oglądałeś szczegóły niedawno – oceń, a model się poprawi</div><div class="btn-row" style="margin-top:6px"><button class="btn gold" data-remind="${t.id}" style="min-width:0;padding:8px">Oceń</button><button class="btn" data-remindx="${t.id}" style="min-width:0;padding:8px">Nie oglądałem</button></div></div></div>`).join('')}</div>`;
     html += `<button class="quick big" data-pick="start"><i style="background:linear-gradient(135deg,#ff375f,#bf5af2)">?</i><div><b>Nie wiem, co obejrzeć</b><span>4 stuknięcia – czas, nastrój, z kim, gdzie – i jeden pewny wybór</span></div></button>`;
+    html += `<button class="quick" data-sl-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#8e8e93,#48484a)">⚙︎</i><div><b>Dostosuj propozycje</b><span>${slSummary()}</span></div></button>`;
     html += `<button class="quick" data-quick style="margin-top:8px"><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
     html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
     html += `<button class="quick" data-duelskip style="margin-top:8px"><i style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">⚔︎</i><div><b>Pojedynki</b><span>Który z dwóch filmów był lepszy? Rozróżnia tytuły o tej samej ocenie</span></div></button>`;
@@ -1851,9 +1868,11 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
+  if (el.dataset.slOpen != null) { openSliders(); return; }
+  if (el.dataset.slreset != null) { S.local.sl = {}; saveLocal(); openSliders(); render(); return; }
   if (el.dataset.pick) {
     const a = el.dataset.pick;
     if (a === 'start' || a === 'back') { S.pickList = null; S.pickI = 0; openPick(); }
@@ -1950,6 +1969,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
+  if (el.dataset.sl) { S.local.sl = { ...(S.local.sl || {}), [el.dataset.sl]: +el.value }; saveLocal(); openSliders(); render(); return; }
   if (el.dataset.ms) { S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}, { [el.dataset.ms]: el.value }); S.limit = 40; saveLocal(); render(); return; }
   if (el.dataset.bakFile != null && el.files[0]) importBackup(el.files[0]);
 });
@@ -2042,7 +2062,7 @@ function openPick(step) {
 }
 
 /* ================================================================== 4. GUST W CZASIE */
-let HALF = 4;   // po ilu latach ocena traci ~63% przewagi świeżości (dobierane automatycznie)
+let HALF = 4, GB = 0;   // po ilu latach ocena traci ~63% przewagi świeżości (dobierane automatycznie)
 function tuneHalf(real) {
   const dated = real.filter(s => s.date && s.date > '2001').sort((a, b) => a.date.localeCompare(b.date));
   if (dated.length < 80) return 4;
@@ -2312,4 +2332,104 @@ function yearHTML() {
   <div class="section-h">Miesiąc po miesiącu</div>
   <div class="sdist">${months.map((n, i) => `<div title="${n}"><span class="dn">${n || ''}</span><i style="height:${n ? Math.max(3, n / mx * 100) : 0}%"></i><b>${'SLMKMCLSWPLG'[i]}</b></div>`).join('')}</div>
   <div class="note" style="margin-top:8px">Według daty wystawienia oceny (Filmweb + aplikacja). Godziny liczone tylko dla filmów.</div>`;
+}
+
+/* ================================================================== NOWE CECHY MODELU */
+const KWN = k => ((S.meta.keywords || {})[k] || '');
+const RX_SLOW = /meditative|contemplative|slow burn|introspective|reflective|melanchol|somber|wistful|detached|thoughtful|minimalis|quiet|gentle|serene|intimate|philosophical/i;
+const RX_FAST = /intense|exciting|frantic|suspenseful|thrill|chase|tense|aggressive|energetic|exhilarat|action hero|shootout|race against time/i;
+const RX_CHAMBER = /chamber piece|single location|based on play|conversation|dialogue|dinner party|one night|real time/i;
+const SEQ_KW = new Set([9663, 9714, 9675, 161184, 15285]);   // sequel, remake, prequel, reboot, spin-off
+function critVocab() {   // 8. słownik Twoich krytyków: motywy filmów, które cenią ponad swoją średnią
+  if (S._cv) return S._cv;
+  const sum = {}, cnt = {};
+  for (const t of S.cat) { const d = critSignal(t); if (d == null) continue; for (const k of t.k || []) { sum[k] = (sum[k] || 0) + d; cnt[k] = (cnt[k] || 0) + 1; } }
+  const cv = {}; for (const k in sum) if (cnt[k] >= 3) cv[k] = sum[k] / (cnt[k] + 5);
+  return (S._cv = cv);
+}
+function colFirst() {
+  if (S._colFirst) return S._colFirst;
+  const f = {}; for (const t of S.cat) if (t.col && t.y) f[t.col] = Math.min(f[t.col] || 9999, t.y);
+  return (S._colFirst = f);
+}
+function prevPart(t) {   // 6. jak oceniałeś wcześniejsze części tej serii (ponad ocenę widzów)
+  if (!t.col || !t.y) return null;
+  const d = [];
+  for (const [id, r] of S.myRatings) { const x = S.byId.get(id); if (x && x.id !== t.id && x.col === t.col && x.y < t.y && quality(x)) d.push(r.r - quality(x)); }
+  return d.length ? d.reduce((a, b) => a + b, 0) / d.length : null;
+}
+const isSequel = t => (t.k || []).some(k => SEQ_KW.has(k)) || (t.col && t.y && colFirst()[t.col] < t.y);
+function tempo(t) { let s = 0, f = 0, c = 0; for (const k of t.k || []) { const n = KWN(k); if (RX_SLOW.test(n)) s++; if (RX_FAST.test(n)) f++; if (RX_CHAMBER.test(n)) c++; } return [Math.tanh(f - s), Math.min(1, c)]; }
+function extraDense(t) {
+  const cv = critVocab(); let vs = 0, vn = 0; for (const k of t.k || []) if (cv[k] != null) { vs += cv[k]; vn++; }
+  const [tp, ch] = tempo(t), pp = prevPart(t), pc = t.pc;
+  return [
+    t.fsd != null ? (t.fsd - 1.75) / .35 : 0,          // 5. polaryzacja ocen
+    t.f9 != null ? (t.f9 - .18) / .1 : 0,             // 5. udział ocen 9–10
+    isSequel(t) ? 1 : 0,                               // 6. sequel / remake / kolejna część
+    pp != null ? pp : 0,                               // 6. Twoje oceny poprzednich części
+    pc ? (pc[0] - .35) / .15 : 0, pc ? (pc[1] - .35) / .15 : 0, pc ? pc[2] / .1 : 0,   // 4. plakat: jasność, nasycenie, ciepło
+    tp, ch,                                            // 3. tempo i kameralność
+    vn ? vs / Math.sqrt(vn) : 0,                       // 8. słownik Twoich krytyków
+  ];
+}
+/* 2. Skala z epoki: ocena wyrażona tak, jak oceniasz dziś (średnia i rozrzut z okresu oceny → obecne) */
+function eraNormalize(out) {
+  const g = {}; for (const s of out) { const y = s.date && s.date > '2001' ? s.date.slice(0, 4) : 'old'; (g[y] = g[y] || []).push(s); }
+  const st = a => { const m = a.reduce((x, s) => x + s.r, 0) / a.length; return [m, Math.sqrt(a.reduce((x, s) => x + (s.r - m) ** 2, 0) / a.length) || 1]; };
+  const [M, SD] = st(out), years = Object.keys(g).filter(y => y !== 'old').sort();
+  const recent = years.slice(-3).flatMap(y => g[y]), [Mr, SDr] = recent.length >= 25 ? st(recent) : [M, SD];
+  return out.map(s => {
+    const y = s.date && s.date > '2001' ? s.date.slice(0, 4) : 'old', a = g[y], n = a.length, [m, sd] = st(a);
+    const mm = (n * m + 15 * M) / (n + 15), ss = (n * sd + 15 * SD) / (n + 15);
+    return { ...s, r: Math.max(1, Math.min(10, Mr + SDr * (s.r - mm) / ss)) };
+  });
+}
+/* 1. Gradient boosting: płytkie drzewa uczą się połączeń cech (np. „dramat + Europa + krótki”) na resztach regresji */
+function gbdtFit(X, y, W, rounds = 50, lr = .08, depth = 3, minW = 5) {
+  const n = X.length, d = X[0].length, F = new Float64Array(n), trees = [];
+  const TH = []; for (let j = 0; j < d; j++) { const v = X.map(x => x[j]).sort((a, b) => a - b), t = new Set(); for (let q = 1; q < 8; q++) t.add(v[Math.floor(q * n / 8)]); TH.push([...t]); }
+  const build = (idx, dep) => {
+    let sw = 0, sr = 0; for (const i of idx) { sw += W[i]; sr += W[i] * (y[i] - F[i]); }
+    const leaf = { v: sr / (sw + 3) };
+    if (dep === 0 || sw < 2 * minW) return leaf;
+    let best = null;
+    for (let j = 0; j < d; j++) for (const th of TH[j]) {
+      let lw = 0, lr_ = 0; for (const i of idx) if (X[i][j] <= th) { lw += W[i]; lr_ += W[i] * (y[i] - F[i]); }
+      const rw = sw - lw, rr = sr - lr_; if (lw < minW || rw < minW) continue;
+      const gain = lr_ * lr_ / lw + rr * rr / rw - sr * sr / sw;
+      if (!best || gain > best[0]) best = [gain, j, th];
+    }
+    if (!best || best[0] <= 1e-6) return leaf;
+    const [, j, th] = best, L = idx.filter(i => X[i][j] <= th), Rr = idx.filter(i => X[i][j] > th);
+    return { j, th, l: build(L, dep - 1), r: build(Rr, dep - 1) };
+  };
+  const pred = (tr, x) => { while (tr.v === undefined) tr = x[tr.j] <= tr.th ? tr.l : tr.r; return tr.v; };
+  const all = [...Array(n).keys()];
+  for (let r = 0; r < rounds; r++) { const tr = build(all, depth); trees.push(tr); for (let i = 0; i < n; i++) F[i] += lr * pred(tr, X[i]); }
+  return x => { let s = 0; for (const tr of trees) s += pred(tr, x); return lr * s; };
+}
+/* 10. Suwaki – Twoja bieżąca kontrola nad rankingiem */
+const SLIDERS = [['era', 'Epoka', 'klasyka', 'nowości'], ['pop', 'Popularność', 'nisze', 'hity'], ['mood', 'Nastrój', 'lżejsze', 'poważniejsze'], ['risk', 'Ryzyko', 'bezpieczne', 'odważne']];
+function sliderAdj(t, SL) {
+  let a = 0;
+  if (SL.era) a += .3 * SL.era * Math.max(-2, Math.min(1.5, t.y ? (t.y - 2000) / 20 : 0));
+  if (SL.pop) a += .25 * SL.pop * Math.max(-2, Math.min(2, Math.log10(1 + (t.iv || (t.tv || 0) * 20)) - 4.5));
+  if (SL.mood) a += .35 * SL.mood * heaviness(t);
+  return a;
+}
+function slSummary() {
+  const SL = S.local.sl || {}, on = SLIDERS.filter(([k]) => SL[k]).map(([k, , l, r]) => SL[k] > 0 ? r : l);
+  return on.length ? 'Teraz: więcej – ' + on.join(', ') : 'Epoka, popularność, nastrój, ryzyko – przesuwasz ranking od razu';
+}
+function openSliders() {
+  const SL = S.local.sl || {}, body = $('#sheet .sheet-body'); body.dataset.id = '';
+  const tn = S.local.tune || {};
+  body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">Dostosuj propozycje</h2>
+    <div class="note">Przesuwasz kolejność rekomendacji – prognoza „dla Ciebie” się nie zmienia, zmienia się to, co trafia na górę.</div>
+    ${SLIDERS.map(([k, l, a, b]) => `<div class="f-group"><h3>${l}</h3><div class="slrow"><span>${a}</span><input type="range" min="-2" max="2" step="1" value="${SL[k] || 0}" data-sl="${k}"><span>${b}</span></div></div>`).join('')}
+    <button class="linkbtn" data-slreset>Przywróć neutralne</button>
+    <div class="section-h">Jak działa teraz model</div>
+    <div class="note">Dobrane na Twoich ocenach: ${tn.gb ? `drzewa decyzyjne (siła ${tn.gb})` : 'model liniowy (drzewa nie poprawiły trafności)'} · ${tn.norm ? 'oceny przeliczane na Twoją obecną skalę' : 'oceny w surowej skali'} · starsze oceny tracą wagę po ok. ${tn.half || 4} latach.${tn.mae2 ? ` Średni błąd w walidacji: ±${fmt(tn.mae2, 2)}.` : ''}</div>`;
+  $('#sheet').hidden = false;
 }

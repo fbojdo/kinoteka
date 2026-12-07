@@ -38,7 +38,7 @@ jobs:
           python-version: "3.12"
 
       - name: Biblioteki obliczeniowe
-        run: pip install numpy pandas scipy
+        run: pip install numpy pandas scipy pillow
 
       - name: Dane MovieLens (cache)
         uses: actions/cache@v4

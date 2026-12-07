@@ -32,6 +32,7 @@ OMDB_DAILY = int(os.environ.get("OMDB_DAILY", "950"))
 FW_RATING_DAILY = int(os.environ.get("FW_RATING_DAILY", "4000"))
 FW_SEARCH_DAILY = int(os.environ.get("FW_SEARCH_DAILY", "700"))
 FW_DESC_DAILY = int(os.environ.get("FW_DESC_DAILY", "1500"))
+POSTER_DAILY = int(os.environ.get("POSTER_DAILY", "4000"))
 TMDB_REFRESH_DAYS = 7
 NOW = int(time.time())
 START = time.time()
@@ -256,6 +257,7 @@ def tmdb_details(key):
         "pop": round(d.get("popularity") or 0, 1), "ov": overview, "_ovl": ovl,
         "seasons": d.get("number_of_seasons") if kind == "tv" else None,
         "rd": (d.get("release_date") if kind == "movie" else d.get("first_air_date")) or None,
+        "col": ((d.get("belongs_to_collection") or {}).get("id") or 0) if kind == "movie" else None,
         "ns": (max([x.get("air_date") or "" for x in d.get("seasons") or [] if (x.get("season_number") or 0) > 0 and (x.get("air_date") or "9") <= time.strftime("%Y-%m-%d")] or [""]) or None) if kind == "tv" else None,
         "status": d.get("status"), "_ts": NOW, "_kn": {str(k): v for k, v in kwn.items()},
         "_pn": {str(p["provider_id"]): [p["provider_name"], p.get("logo_path"), p.get("display_priority", 99)]
@@ -704,13 +706,23 @@ def main():
         if fid:
             fw_ids.setdefault(k, fid)
     log(f"Filmweb wyszukiwanie: sprawdzono {min(len(need), FW_SEARCH_DAILY)}, znaleziono {found}, łącznie z Filmwebem {len(fw_ids)}")
-    fw_todo = [f for f in set(fw_ids.values()) if f not in fwr or NOW - fwr[f].get("_ts", 0) > 14 * 86400]
+    fw_todo = [f for f in set(fw_ids.values()) if f not in fwr or NOW - fwr[f].get("_ts", 0) > 14 * 86400
+               or (fwr[f].get("n", 0) >= 30 and "sd" not in fwr[f])]   # dociągnij rozkład ocen
     fw_todo.sort(key=lambda f: fwr.get(f, {}).get("_ts", 0))
     fw_todo = fw_todo[:FW_RATING_DAILY]
     log("Filmweb oceny do pobrania:", len(fw_todo))
     def get_fwr(f):
         r = fw_rating(f)
-        return f, ({"r": round(r.get("rate", 0), 1), "n": r.get("count", 0), "_ts": NOW} if r else {"_ts": NOW})
+        if not r:
+            return f, {"_ts": NOW}
+        v = {"r": round(r.get("rate", 0), 1), "n": r.get("count", 0), "_ts": NOW}
+        h = [r.get(f"countVote{i}", 0) or 0 for i in range(1, 11)]
+        tot = sum(h)
+        if tot >= 30:
+            m = sum((i + 1) * c for i, c in enumerate(h)) / tot
+            v["sd"] = round((sum(c * (i + 1 - m) ** 2 for i, c in enumerate(h)) / tot) ** .5, 2)   # polaryzacja
+            v["p9"] = round((h[8] + h[9]) / tot, 3)                                                  # udział 9–10
+        return f, v
     for i in range(0, len(fw_todo), 100):
         if time_left() < 8:
             log("Filmweb: koniec budżetu czasu – reszta w kolejnym przebiegu")
@@ -744,6 +756,34 @@ def main():
         log(f"OMDb: zapytań dziś {used}/{OMDB_DAILY}, zapisanych {got}, z RT łącznie {STATUS['omdb']['with_rt']}", STATUS["omdb"].get("error", ""))
     else:
         STATUS["omdb"] = {"error": "brak klucza OMDB_KEY"}
+
+    # 6c. Kolory plakatów – jasność, nasycenie, ciepło (klimat obrazu)
+    pc = st.setdefault("poster", {})
+    try:
+        from PIL import Image
+        def poster_stats(path):
+            try:
+                req = urllib.request.Request("https://image.tmdb.org/t/p/w92" + path, headers={"User-Agent": "Kinoteka"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    im = Image.open(io.BytesIO(r.read())).convert("RGB").resize((24, 36))
+                px = list(im.getdata()); n = len(px)
+                hsv = list(im.convert("HSV").getdata())
+                bright = sum(.299 * a + .587 * b + .114 * c for a, b, c in px) / n / 255
+                sat = sum(x[1] for x in hsv) / n / 255
+                warm = sum((a - c) for a, b, c in px) / n / 255
+                return path, [round(bright, 3), round(sat, 3), round(warm, 3)]
+            except Exception:
+                return path, None
+        ptodo = [titles[k]["p"] for k in keys if k in titles and titles[k].get("p") and titles[k]["p"] not in pc][:POSTER_DAILY]
+        for i in range(0, len(ptodo), 200):
+            if time_left() < 26:
+                break
+            for path, v in pmap(poster_stats, ptodo[i:i + 200], 12):
+                if v:
+                    pc[path] = v
+        log("Plakaty: przeanalizowano", len(ptodo), "łącznie", len(pc))
+    except ImportError:
+        log("Plakaty: brak biblioteki Pillow")
 
     # 6a. Polskie opisy z Filmwebu dla tytułów bez polskiego opisu w TMDB
     fwd = st.setdefault("fwdesc", {})
@@ -803,6 +843,8 @@ def main():
             o["fw"] = f
             if fwr.get(f, {}).get("r"):
                 o["fr"], o["fn"] = fwr[f]["r"], fwr[f]["n"]
+                if "sd" in fwr[f]:
+                    o["fsd"], o["f9"] = fwr[f]["sd"], fwr[f]["p9"]
         if im and im in om:
             for x in ("rt", "mc"):
                 if x in om[im]:
@@ -813,6 +855,7 @@ def main():
         if w.get("wl"): o["awl"] = w["wl"]
         if im and om.get(im, {}).get("awt"): o["awt"] = om[im]["awt"]
         if k in svc_new: o["pa"] = svc_new[k]
+        if t.get("p") and t["p"] in st.get("poster", {}): o["pc"] = st["poster"][t["p"]]
         for prov in svc_found.get(k, ()):   # serwis potwierdzony przez wyszukiwanie po serwisie
             o.setdefault("pv", {})[prov] = "s"
         cp = crit_per.get(str(f)) if f else None
