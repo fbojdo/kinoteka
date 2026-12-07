@@ -400,7 +400,13 @@ def wikidata_imdb_for_filmweb(fw_ids):
 # ---------------------------------------------------------------- OMDb
 def omdb(imdb):
     r = http_json(f"https://www.omdbapi.com/?i={imdb}&apikey={OMDB_KEY}", min_interval=0.1)
-    if not r or r.get("Response") != "True":
+    if not r:
+        return None                      # błąd sieci – spróbuj następnym razem
+    if r.get("Response") != "True":
+        err = r.get("Error") or ""
+        if re.search("limit|key|unauthor", err, re.I):
+            STATUS.setdefault("omdb", {})["error"] = err
+            return None                  # limit / klucz – nie zapisuj jako „brak ocen”
         return {"_ts": NOW}
     res = {"_ts": NOW}
     for x in r.get("Ratings", []):
@@ -713,6 +719,32 @@ def main():
             if v.get("r") or time_left() > 3:   # nie zapisuj pustych wyników z odcięcia budżetu
                 fwr[f] = v
 
+    # 6. OMDb (Rotten Tomatoes, Metacritic) – wspólny limit dzienny dla wszystkich przebiegów
+    if st.get("om_ver") != 2:   # usuń wpisy zatrute przez wcześniejsze odpowiedzi „limit wyczerpany”
+        for i in [i for i, v in om.items() if set(v) == {"_ts"}]:
+            del om[i]
+        st["om_ver"] = 2
+    if OMDB_KEY:
+        day = time.strftime("%Y-%m-%d", time.gmtime(NOW))
+        used = st.get("om_day", {}).get(day, 0)
+        left = max(0, OMDB_DAILY - used)
+        cand = sorted({titles[k]["imdb"] for k in keys if k in titles and titles[k].get("imdb")},
+                      key=lambda i: (i in om, -(imdb.get(i, (0, 0))[1] or 0)))
+        cand = [i for i in cand if i not in om or NOW - om[i]["_ts"] > 90 * 86400][:left]
+        got = 0
+        for j in range(0, len(cand), 100):
+            if time_left() < 30 or STATUS.get("omdb", {}).get("error"):
+                break
+            for i, v in zip(cand[j:j + 100], pmap(omdb, cand[j:j + 100], 4)):
+                used += 1
+                if v is not None:
+                    om[i] = v; got += 1
+        st["om_day"] = {day: used}
+        STATUS.setdefault("omdb", {}).update({"today": used, "with_rt": sum(1 for v in om.values() if "rt" in v), "checked": len(om)})
+        log(f"OMDb: zapytań dziś {used}/{OMDB_DAILY}, zapisanych {got}, z RT łącznie {STATUS['omdb']['with_rt']}", STATUS["omdb"].get("error", ""))
+    else:
+        STATUS["omdb"] = {"error": "brak klucza OMDB_KEY"}
+
     # 6a. Polskie opisy z Filmwebu dla tytułów bez polskiego opisu w TMDB
     fwd = st.setdefault("fwdesc", {})
     def is_pl(t):
@@ -746,15 +778,6 @@ def main():
             log("Krytycy: błąd", e)
             STATUS["notes"].append(f"Krytycy: {type(e).__name__}: {str(e)[:120]}")
     save_state(st)
-
-    # 7. OMDb (RT, Metacritic) – limit dzienny
-    if OMDB_KEY and time_left() > 4:
-        cand = sorted({titles[k]["imdb"] for k in keys if k in titles and titles[k].get("imdb")},
-                      key=lambda i: (i in om, om.get(i, {}).get("_ts", 0)))
-        cand = [i for i in cand if i not in om or NOW - om[i]["_ts"] > 60 * 86400][:OMDB_DAILY]
-        log("OMDb do pobrania:", len(cand))
-        for i, v in zip(cand, pmap(omdb, cand, 4)):
-            om[i] = v
 
     # 8. Zapis danych dla aplikacji
     catalog, overviews = [], {}
