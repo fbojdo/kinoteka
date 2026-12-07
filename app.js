@@ -1155,7 +1155,7 @@ function tile(t) {
 /* Nowości z ostatniego miesiąca na Twoich serwisach (Netflix, HBO Max, Apple TV+ albo te zaznaczone w filtrach) */
 function myServices() {
   if (S.local.subs && S.local.subs.length) return S.local.subs.map(String);
-  const P = S.meta.providers || {}, out = Object.keys(P).filter(id => /^(netflix|hbo max|max|apple tv\+|apple tv plus)$/i.test(String((P[id] || [])[0] || '').trim()));
+  const P = S.meta.providers || {}, out = Object.keys(P).filter(id => /^(netflix|hbo max|max|apple tv\+?|apple tv plus)$/i.test(String((P[id] || [])[0] || '').trim()));
   return out.length ? out : ['8', '1899', '350'];
 }
 function availInfo(t) {   // dostępność na Twoich serwisach / w streamingu / do wypożyczenia

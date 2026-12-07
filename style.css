@@ -332,7 +332,7 @@ input.search{width:100%;box-sizing:border-box;padding:11px 14px;border-radius:12
 .dbar{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
 .dbar i{display:block;height:100%;border-radius:4px;background:var(--good,#30d158)}.dbar i.neg{background:var(--bad,#ff453a)}
 /* Chcę zobaczyć – dostępność */
-.avl{display:block;font-size:13px;font-weight:600;margin:1px 0 2px}
+.avl{display:block;text-align:left;font-size:13px;font-weight:600;margin:1px 0 2px}
 .avl.mine{color:var(--good,#30d158)}.avl.other{color:var(--tx2);font-weight:500}.avl.none{color:var(--tx3);font-weight:500}
 .want-sum{display:flex;gap:8px;overflow-x:auto;margin:2px 0 10px;scrollbar-width:none}
 .want-sum>*{flex:none;min-width:86px;background:var(--bg2);border-radius:14px;padding:10px 12px;text-align:left}
