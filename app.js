@@ -2529,12 +2529,13 @@ function dnaCompute() {
     feat.push({ f, nf, kf, p, lift: p / base, z });
   }
   const seen = new Set(), sig = x => R.filter(s => s.top && feats(s.t).includes(x.f)).map(s => s.id).join();
-  out.pos = feat.filter(x => x.kf >= ('ak'.includes(x.f[0]) ? 3 : 2) && x.z > 1 && x.lift > 1.3).sort((a, b) => b.z - a.z)
-    .filter(x => { const s = x.nf + ':' + sig(x); if (seen.has(s)) return false; seen.add(s); return true; }).slice(0, 14);
+  const uniq = x => { const s = x.nf + ':' + sig(x); if (seen.has(s)) return false; seen.add(s); return true; };
+  out.pos = feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.kf >= 3 && x.z > 1 && x.lift > 1.3).sort((a, b) => b.z - a.z).filter(uniq).slice(0, 10);
+  out.who = feat.filter(x => 'dw'.includes(x.f[0]) && x.kf >= 2 && x.z > 1 && x.lift > 1.3).sort((a, b) => b.kf - a.kf || b.z - a.z).filter(uniq).slice(0, 10);
   out.neg = feat.filter(x => x.nf >= 8 && 'ghrcdy'.includes(x.f[0]) && x.kf <= x.nf * base * .45).sort((a, b) => a.z - b.z).slice(0, 6);
 
   /* 5. synergie */
-  const P = out.pos.filter(x => !'ak'.includes(x.f[0])).slice(0, 12).concat(feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.nf >= 10 && x.kf >= 3 && x.lift >= 1).sort((a, b) => b.lift - a.lift).slice(0, 12));
+  const P = out.pos.slice(0, 12).concat(feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.nf >= 10 && x.kf >= 3 && x.lift >= 1).sort((a, b) => b.lift - a.lift).slice(0, 12));
   const PU = [...new Map(P.map(x => [x.f, x])).values()], FS = R.map(s => new Set(feats(s.t)));
   out.syn = [];
   for (let i = 0; i < PU.length; i++) for (let j = i + 1; j < PU.length; j++) {
@@ -2586,7 +2587,7 @@ function dnaCompute() {
     const mem = T.filter((s, i) => asg[i] === k).sort((a, b) => b.r - a.r || (dnaQ(b.t) || 0) - (dnaQ(a.t) || 0));
     const cnt = {}; for (const s of mem) for (const f of feats(s.t)) if ('ghrcdy'.includes(f[0])) cnt[f] = (cnt[f] || 0) + 1;
     const used = new Set(), lab = Object.entries(cnt).filter(([, c]) => c >= Math.max(2, mem.length * .4))
-      .map(([f, c]) => [f, (c / mem.length) * Math.log((c / mem.length + .02) / (fAll(f) + .02))]).sort((a, b) => b[1] - a[1])
+      .map(([f, c]) => [f, (c / mem.length) * Math.log((c / mem.length + .02) / (fAll(f) + .02)) * (f[0] === 'y' ? .5 : 1)]).sort((a, b) => b[1] - a[1])
       .filter(([f]) => { const g = 'gh'.includes(f[0]) ? 'gh' : 'rc'.includes(f[0]) ? 'rc' : f[0]; if (used.has(g) && g !== 'gh') return false; used.add(g); return !!dnaLabel(f); }).slice(0, 3).map(([f]) => dnaLabel(f));
     const ya = avg(mem.map(s => s.t.y).filter(Boolean)), la = avg(mem.map(s => s.t.len).filter(Boolean)), hv = avg(mem.map(s => heaviness(s.t)));
     return { id: k, mem, name: lab.length ? lab.join(' · ') : 'Osobne strzały', sub: [ya ? 'średnio ' + Math.round(ya) : null, la ? Math.round(la) + ' min' : null, hv > .35 ? 'ciężkie' : hv < -.1 ? 'lżejsze' : 'pośrodku'].filter(Boolean).join(' · ') };
@@ -2632,7 +2633,7 @@ function dnaCompute() {
     famOf.set(t.id, [bf, bs]);
   }
   const why = t => {
-    const [f, s] = famOf.get(t.id) || [], hits = out.pos.filter(x => !'ak'.includes(x.f[0]) && feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
+    const [f, s] = famOf.get(t.id) || [], hits = [...out.who, ...out.pos].filter(x => feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
     const near = TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
     return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
   };
@@ -2668,7 +2669,9 @@ function openDna(tab) {
     if (D.solo.length) h += `<div class="section-h" style="margin-top:22px">Osobne strzały<small>${D.solo.length}</small></div><div class="note" style="margin:0 0 8px">Zachwyty, które nie pasują do żadnej rodziny – tu model ma najmniej podpowiedzi.</div><div class="f-chips wrap">${D.solo.map(ch).join('')}</div>`;
   } else if (tb === 'feat') {
     h += `<div class="section-h">Co podnosi szansę na 9–10</div><div class="note">Cechy, które w Twoich 9–10 występują wyraźnie częściej niż w pozostałych ocenach (wygładzone, z testem istotności – pojedyncze przypadki nie liczą się).</div>
-      <div class="dna-tbl">${D.pos.map(x => `<div><span>${esc(dnaLabel(x.f))}</span><em>${x.kf} z ${x.nf} · ${pct(x.kf / x.nf)}</em><b>×${fmt(x.lift, 1)}</b></div>`).join('')}</div>`;
+      <div class="dna-tbl">${D.pos.map(x => `<div><span>${esc(dnaLabel(x.f))}</span><em>${x.kf} z ${x.nf} Twoich ocen to 9–10 · ${pct(x.kf / x.nf)}</em><b>×${fmt(x.lift, 1)}</b></div>`).join('')}</div>`;
+    if (D.who.length) h += `<div class="section-h">Twórcy Twoich arcydzieł</div><div class="note">Reżyserzy i scenarzyści, u których 9–10 zdarza się Ci najczęściej.</div>
+      <div class="dna-tbl">${D.who.map(x => `<div><span>${esc(dnaLabel(x.f))}</span><em>${x.kf} z ${x.nf} · ${pct(x.kf / x.nf)}</em><b>×${fmt(x.lift, 1)}</b></div>`).join('')}</div>`;
     if (D.syn.length) h += `<div class="section-h">Synergie</div><div class="note">Połączenia, które razem działają mocniej niż każda cecha osobno.</div>
       <div class="dna-tbl">${D.syn.map(s => `<div><span>${esc(dnaLabel(s.a.f))} + ${esc(dnaLabel(s.b.f))}</span><em>osobno ${pct(s.a.kf / s.a.nf)} / ${pct(s.b.kf / s.b.nf)} → razem ${s.k} z ${s.n}</em><b>${pct(s.k / s.n)}</b></div>`).join('')}</div>`;
     if (D.neg.length) h += `<div class="section-h">Pułapki</div><div class="note">Oglądasz tego sporo, ale prawie nigdy nie dajesz 9–10 – takie tytuły bywają „dobre, ale nie wybitne”.</div>
