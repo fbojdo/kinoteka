@@ -1209,37 +1209,56 @@ function viewBrowse() {
   $('#view').innerHTML = `<div class="note">${items.length.toLocaleString('pl')} tytułów</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
-const MS_DEF = { sort: 'date', type: 'all', rate: 'all', genre: '', region: '', wsort: 'match' };
+const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'match' };
 function mineTabs(sub) {
   return `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['critics', 'Moi krytycy'], ['hidden', 'Ukryte'], ['unmatched', 'Niedopasowane'], ['backup', 'Kopia zapasowa']]
     .map(([k, l]) => `<button class="chip${sub === k ? ' on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>`;
 }
 function mineControls(sub) {
   const M = S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {});
-  const sel = (key, opts) => `<select data-ms="${key}">${opts.map(([v, l]) => `<option value="${v}"${M[key] === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
-  const genres = Object.entries(S.meta.genres || {}).sort((a, b) => a[1].localeCompare(b[1], 'pl'));
+  const sel = (key, opts) => `<select data-ms="${key}" class="${M[key] && M[key] !== 'all' && !['sort', 'wsort'].includes(key) ? 'on' : ''}">${opts.map(([v, l]) => `<option value="${v}"${String(M[key]) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const pool = (sub === 'rated' ? [...S.myRatings.keys()] : [...S.want]).map(id => S.byId.get(id)).filter(Boolean);
+  const cnt = f => { const c = {}; for (const t of pool) for (const k of f(t)) if (k != null && k !== '') c[k] = (c[k] || 0) + 1; return Object.entries(c); };
+  const genres = cnt(t => t.g || []).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, `${genreName(k) || k} (${n})`]);
+  const ctry = cnt(t => (t.c || []).slice(0, 1)).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, `${COUNTRY[k] || k} (${n})`]);
+  const regs = cnt(t => [regionOf(t)]).sort((a, b) => b[1] - a[1]).map(([k, n]) => [k, `${REGION_NAMES[k] || k} (${n})`]);
+  const decs = cnt(t => [t.y ? Math.floor(t.y / 10) * 10 : null]).sort((a, b) => b[0] - a[0]).map(([k, n]) => [k, `${k}–${+k + 9} (${n})`]);
+  const rys = sub === 'rated' ? cnt(t => { const d = S.myRatings.get(t.id)?.date; return [d && d > '2001' ? d.slice(0, 4) : null]; }).sort((a, b) => b[0] - a[0]).map(([k, n]) => [k, `ocenione w ${k} (${n})`]) : [];
   const sorts = sub === 'rated'
-    ? [['date', 'Ostatnio ocenione'], ['dateAsc', 'Najdawniej ocenione'], ['rDesc', 'Moja ocena: najwyższe'], ['rAsc', 'Moja ocena: najniższe'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['title', 'Tytuł A–Z'], ['above', 'Oceniam wyżej niż widzowie'], ['below', 'Oceniam niżej niż widzowie']]
-    : [['match', 'Dopasowanie do mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['title', 'Tytuł A–Z']];
-  return `<div class="mctl">${sel(sub === 'rated' ? 'sort' : 'wsort', sorts)}
-    ${sel('type', [['all', 'Filmy i seriale'], ['m', 'Filmy'], ['t', 'Seriale']])}
-    ${sub === 'rated' ? sel('rate', [['all', 'Każda ocena'], ['9', '9–10'], ['7', '7–8'], ['5', '5–6'], ['1', '1–4']]) : ''}
-    ${sel('genre', [['', 'Każdy gatunek'], ...genres])}
-    ${sel('region', [['', 'Każdy region'], ...Object.entries(REGION_NAMES)])}</div>`;
+    ? [['date', 'Ostatnio ocenione'], ['dateAsc', 'Najdawniej ocenione'], ['rDesc', 'Moja ocena: najwyższe'], ['rAsc', 'Moja ocena: najniższe'], ['yDesc', 'Rok produkcji: najnowsze'], ['yAsc', 'Rok produkcji: najstarsze'], ['portal', 'Ocena portali: najwyższe'], ['above', 'Oceniam wyżej niż widzowie'], ['below', 'Oceniam niżej niż widzowie'], ['pred', 'Trafność prognozy: największy błąd'], ['len', 'Długość: najdłuższe'], ['title', 'Tytuł A–Z']]
+    : [['match', 'Dopasowanie do mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['len', 'Długość: najkrótsze'], ['title', 'Tytuł A–Z']];
+  const active = ['type', 'genre', 'region', 'country', 'decade', 'ry', 'src', 'q'].some(k => M[k] && M[k] !== 'all') || M.rates.length;
+  return `<div class="mpanel">
+    <input id="mq" class="search" type="search" placeholder="${sub === 'rated' ? 'Szukaj w ocenach: tytuł, reżyser, aktor…' : 'Szukaj na liście…'}" value="${esc(M.q || '')}" autocomplete="off">
+    <div class="mrow"><span class="mlab">Sortuj</span>${sel(sub === 'rated' ? 'sort' : 'wsort', sorts)}</div>
+    ${sub === 'rated' ? `<div class="mrow"><span class="mlab">Ocena</span><div class="rchips">${[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map(r => `<button class="${M.rates.includes(r) ? 'on' : ''}" data-msr="${r}">${r}</button>`).join('')}</div></div>` : ''}
+    <div class="mctl">${sel('type', [['all', 'Filmy i seriale'], ['m', 'Filmy'], ['t', 'Seriale']])}
+      ${sel('genre', [['', 'Gatunek'], ...genres])}${sel('decade', [['', 'Dekada'], ...decs])}
+      ${sel('country', [['', 'Kraj'], ...ctry])}${sel('region', [['', 'Region'], ...regs])}
+      ${sub === 'rated' ? sel('ry', [['', 'Rok oceny'], ...rys]) + sel('src', [['', 'Źródło'], ['fw', 'Z Filmwebu'], ['app', 'Z aplikacji']]) : ''}</div>
+    ${active ? `<button class="linkbtn" data-msreset style="margin:2px 0 0">✕ Wyczyść filtry</button>` : ''}
+  </div>`;
 }
 function mineFilter(items, sub) {
   const M = Object.assign({}, MS_DEF, S.local.ms || {}), R = id => S.myRatings.get(id) || {};
   const band = { 9: [9, 10], 7: [7, 8], 5: [5, 6], 1: [1, 4] }[M.rate];
+  const q = (M.q || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+  const hay = t => [t.t, t.ot, ...(t.d || []), ...(t.a || []), ...(t.w || [])].filter(Boolean).join(' ').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   items = items.filter(t => (M.type === 'all' || typ(t) === M.type) && (!M.genre || (t.g || []).includes(+M.genre)) && (!M.region || regionOf(t) === M.region)
-    && (sub !== 'rated' || !band || (R(t.id).r >= band[0] && R(t.id).r <= band[1])));
+    && (!M.country || (t.c || [])[0] === M.country) && (!M.decade || (t.y && Math.floor(t.y / 10) * 10 === +M.decade))
+    && (!q || hay(t).includes(q))
+    && (sub !== 'rated' || ((!band || (R(t.id).r >= band[0] && R(t.id).r <= band[1])) && (!M.rates.length || M.rates.includes(R(t.id).r))
+      && (!M.ry || (R(t.id).date || '').startsWith(M.ry)) && (!M.src || (M.src === 'app' ? R(t.id).src === 'app' : R(t.id).src !== 'app')))));
   const crowd = t => R(t.id).r - (quality(t) || R(t.id).r);
+  const perr = t => { const p = (S.local.predlog || {})[t.id]?.[0] ?? S.preds.get(t.id); return p == null ? -1 : Math.abs(p - R(t.id).r); };
   const f = {
     date: (a, b) => (R(b.id).date || '').localeCompare(R(a.id).date || ''), dateAsc: (a, b) => (R(a.id).date || '').localeCompare(R(b.id).date || ''),
     rDesc: (a, b) => R(b.id).r - R(a.id).r || (R(b.id).date || '').localeCompare(R(a.id).date || ''), rAsc: (a, b) => R(a.id).r - R(b.id).r,
-    yDesc: (a, b) => (b.y || 0) - (a.y || 0), yAsc: (a, b) => (a.y || 0) - (b.y || 0), title: (a, b) => a.t.localeCompare(b.t, 'pl'),
-    above: (a, b) => crowd(b) - crowd(a), below: (a, b) => crowd(a) - crowd(b),
+    yDesc: (a, b) => (b.y || 0) - (a.y || 0), yAsc: (a, b) => (a.y || 9999) - (b.y || 9999), title: (a, b) => a.t.localeCompare(b.t, 'pl'),
+    above: (a, b) => crowd(b) - crowd(a), below: (a, b) => crowd(a) - crowd(b), portal: (a, b) => (quality(b) || 0) - (quality(a) || 0),
+    pred: (a, b) => perr(b) - perr(a), len: sub === 'rated' ? (a, b) => (b.len || 0) - (a.len || 0) : (a, b) => (a.len || 999) - (b.len || 999),
     match: (a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0), fw: (a, b) => (b.fr || 0) - (a.fr || 0),
-  }[sub === 'rated' ? M.sort : M.wsort];
+  }[sub === 'rated' ? M.sort : M.wsort] || ((a, b) => 0);
   return items.sort(f);
 }
 function viewMyCritics() {
@@ -1819,9 +1838,11 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
+  if (el.dataset.msr) { const M = S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}), r = +el.dataset.msr; M.rates = M.rates.includes(r) ? M.rates.filter(x => x !== r) : [...M.rates, r]; M.rate = 'all'; S.limit = 40; saveLocal(); render(); return; }
+  if (el.dataset.msreset != null) { const M = S.local.ms || {}; S.local.ms = Object.assign({}, MS_DEF, { sort: M.sort || 'date', wsort: M.wsort || 'match' }); S.limit = 40; saveLocal(); render(); return; }
   if (el.dataset.stat) { S.statType = el.dataset.stat; render(); return; }
   if (el.dataset.asp) {
     const id = $('#sheet .sheet-body').dataset.id, A = S.local.aspects = S.local.aspects || {}, cur = new Set(A[id] || []);
@@ -1901,6 +1922,7 @@ document.addEventListener('change', e => {
 });
 document.addEventListener('input', e => {
   const el = e.target;
+  if (el.id === 'mq') { S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}, { q: el.value }); S.limit = 40; clearTimeout(S._mq); S._mq = setTimeout(() => { saveLocal(); render(); const i = $('#mq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); return; }
   if (el.id === 'likeq') { S.likeQ = el.value; clearTimeout(S._lq); S._lq = setTimeout(() => { renderLike(); const i = $('#likeq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); return; }
   if (el.id === 'q') { S.q = el.value.trim(); S.limit = 40; clearTimeout(S._qt); S._qt = setTimeout(render, 180); return; }
   if (el.dataset.f === 'bsort') { S.local.bsort = el.value; saveLocal(); return; }
