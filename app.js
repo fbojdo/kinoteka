@@ -2482,7 +2482,7 @@ function logitFit(X, y, lam = 1, it = 250) {
   for (const x of X) for (let j = 0; j < d; j++) mu[j] += x[j] / n;
   for (const x of X) for (let j = 0; j < d; j++) sd[j] += (x[j] - mu[j]) ** 2 / n;
   for (let j = 0; j < d; j++) sd[j] = Math.sqrt(sd[j]) || 1;
-  const Z = X.map(x => x.map((v, j) => (v - mu[j]) / sd[j]));
+  const cl = v => v > 3 ? 3 : v < -3 ? -3 : v, Z = X.map(x => x.map((v, j) => cl((v - mu[j]) / sd[j])));
   const w = Array(d).fill(0); const pb = y.reduce((a, b) => a + b, 0) / n; let b = Math.log(pb / (1 - pb));
   for (let k = 0; k < it; k++) {
     const g = Array(d).fill(0); let gb = 0;
@@ -2490,7 +2490,8 @@ function logitFit(X, y, lam = 1, it = 250) {
     for (let j = 0; j < d; j++) w[j] -= .5 * (g[j] / n + lam * w[j] / n);
     b -= .5 * gb / n;
   }
-  return { w, b, mu, sd, p: x => 1 / (1 + Math.exp(-(b + x.reduce((s, v, j) => s + w[j] * (v - mu[j]) / sd[j], 0)))) };
+  const lg = x => b + x.reduce((s, v, j) => s + w[j] * cl((v - mu[j]) / sd[j]), 0);
+  return { w, b, mu, sd, lg, p: x => 1 / (1 + Math.exp(-lg(x))) };
 }
 function auc(sc, y) {
   const idx = sc.map((s, i) => i).sort((a, b) => sc[a] - sc[b]); let rk = 0, np = 0;
@@ -2595,23 +2596,35 @@ function dnaCompute() {
   /* 6. model szansy na 9–10 – walidacja 5-krotna */
   const LOWS = R.filter(s => s.r <= 6).map(s => s.t);
   const row = (t, Cc, TOPS, LW, self) => [...dense(t), dnaLsc(t, Cc, base, self), dnaKnn(t, TOPS, LW, self ? t.id : null)];
-  const order = R.map((s, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), oof = Array(R.length).fill(0), y = R.map(s => s.top ? 1 : 0);
+  const order = R.map((s, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), y = R.map(s => s.top ? 1 : 0);
+  const folds = [];
   for (let fo = 0; fo < 5; fo++) {
-    const te = new Set(order.filter((_, i) => i % 5 === fo)), tr = R.filter((_, i) => !te.has(i));
+    const te = order.filter((_, i) => i % 5 === fo), ts = new Set(te), tr = R.filter((_, i) => !ts.has(i));
     const Ct = dnaCounts(tr), bt = tr.filter(s => s.top).length / tr.length, TT = tr.filter(s => s.top).map(s => s.t), LT = tr.filter(s => s.r <= 6).map(s => s.t);
     const rowt = (t, self) => [...dense(t), dnaLsc(t, Ct, bt, self), dnaKnn(t, TT, LT, self ? t.id : null)];
-    const M = logitFit(tr.map(s => rowt(s.t, s)), tr.map(s => s.top ? 1 : 0), 8);
-    for (const i of te) oof[i] = M.p(rowt(R[i].t, null));
+    folds.push({ te, X: tr.map(s => rowt(s.t, s)), y: tr.map(s => s.top ? 1 : 0), Xt: te.map(i => rowt(R[i].t, null)) });
   }
-  out.auc = auc(oof, y);
+  let best = null;
+  for (const lam of [6, 20, 60]) {   // siła regularyzacji dobierana walidacją
+    const lgs = Array(R.length).fill(0);
+    for (const F of folds) { const Mf = logitFit(F.X, F.y, lam); F.te.forEach((i, k) => { lgs[i] = Mf.lg(F.Xt[k]); }); }
+    const a = auc(lgs, y); if (!best || a > best.auc) best = { lam, auc: a, lgs };
+  }
+  out.auc = best.auc; out.lam = best.lam;
+  // kalibracja Platta: logit z walidacji → prawdziwa częstość 9–10 (model nie obiecuje więcej, niż umie)
+  let ca = 1, cb = 0;
+  for (let k = 0; k < 400; k++) { let ga = 0, gb = 0; best.lgs.forEach((l, i) => { const e = 1 / (1 + Math.exp(-(ca * l + cb))) - y[i]; ga += e * l; gb += e; }); ca -= .3 * ga / R.length; cb -= .3 * gb / R.length; }
+  const cal = l => 1 / (1 + Math.exp(-(ca * l + cb)));
+  const oof = best.lgs.map(cal);
   const dec = oof.map((p, i) => [p, y[i]]).sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(R.length / 10));
   out.prec = dec.reduce((s, x) => s + x[1], 0) / dec.length;
-  const TOPS = T.map(s => s.t), M = logitFit(R.map(s => row(s.t, C, TOPS, LOWS, s)), y, 8);
+  const TOPS = T.map(s => s.t), M0 = logitFit(R.map(s => row(s.t, C, TOPS, LOWS, s)), y, best.lam), M = { w: M0.w, p: x => cal(M0.lg(x)) };
   out.weights = M.w.map((w, j) => [DENSE_NAMES[j] || 'cecha ' + j, w]).filter(([n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
 
   /* kandydaci */
   out.prob = new Map();
-  const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7);
+  const NOG = new Set([10766, 10762, 10763, 10764, 10767, 10770]);   // telenowele, dla dzieci, news, reality, talk-show, film TV
+  const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7 && !(t.g || []).some(g => NOG.has(g)) && (dnaQ(t) ?? 7) >= 6.8 && (t.iv || t.tv * 20 || 0) >= 2000);
   const famOf = new Map();
   for (const t of pool) {
     const p = M.p(row(t, C, TOPS, LOWS, null)); out.prob.set(t.id, p);
@@ -2619,7 +2632,7 @@ function dnaCompute() {
     famOf.set(t.id, [bf, bs]);
   }
   const why = t => {
-    const [f, s] = famOf.get(t.id) || [], hits = out.pos.filter(x => feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
+    const [f, s] = famOf.get(t.id) || [], hits = out.pos.filter(x => !'ak'.includes(x.f[0]) && feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
     const near = TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
     return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
   };
@@ -2674,7 +2687,7 @@ function openDna(tab) {
     if (D.years.length > 1) h += `<div class="d-sub">Udział 9–10 w kolejnych latach oceniania</div><div class="dna-tbl">${D.years.map(([y, x]) => `<div><span>${y}</span><em>${x[1]} z ${x[0]}</em><b>${pct(x[1] / x[0])}</b></div>`).join('')}</div>`;
   } else {
     h += `<div class="section-h">Jak to policzono</div><div class="note">Sześć warstw: zgoda z widzami → wyróżniki cech (lift z wygładzaniem i testem istotności) → profil liczbowy (efekt Cohena) → rodziny (k-medoidy na podobieństwie tytułów) → synergie par cech → model szansy na 9–10 (regresja logistyczna na ${DENSE_NAMES.length} sygnałach, w tym podobieństwie do Twoich arcydzieł i wyróżnikach liczonych bez przecieku).</div>
-      <div class="section-h">Trafność</div><div class="note">Walidacja 5-krotna na Twoich ocenach: AUC <b>${fmt(D.auc, 2)}</b> (0,5 = losowo, 1 = idealnie). W 10% tytułów, które model ocenił najwyżej, <b>${pct(D.prec)}</b> to faktycznie Twoje 9–10 – średnio jest ich ${pct(D.base)}, czyli ${fmt(D.prec / D.base, 1)}× częściej.${D.auc < .62 ? ' Sygnał jest na razie słaby – więcej ocen 9–10 i 1–6 go wzmocni.' : ''}</div>
+      <div class="section-h">Trafność</div><div class="note">Walidacja 5-krotna na Twoich ocenach: AUC <b>${fmt(D.auc, 2)}</b> (0,5 = losowo, 1 = idealnie). W 10% tytułów, które model ocenił najwyżej, <b>${pct(D.prec)}</b> to faktycznie Twoje 9–10 – średnio jest ich ${pct(D.base)}, czyli ${fmt(D.prec / D.base, 1)}× częściej. Szanse są skalibrowane na Twoich ocenach: gdy model pokazuje 30%, to mniej więcej co trzeci taki tytuł dostawał od Ciebie 9–10.${D.auc < .62 ? ' Sygnał jest na razie słaby – więcej ocen 9–10 i 1–6 go wzmocni.' : ''}</div>
       <div class="section-h">Najsilniejsze sygnały</div><div class="dna-num">${D.weights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} szansę na 9–10</span></div>`).join('')}</div>`;
   }
   body.innerHTML = h; $('#sheet').hidden = false;
