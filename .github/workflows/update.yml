@@ -12,6 +12,7 @@ permissions:
   contents: write
   pages: write
   id-token: write
+  actions: read
 
 concurrency:
   group: pages
@@ -23,8 +24,36 @@ jobs:
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tryb – szybka publikacja, gdy zmieniła się tylko aplikacja
+        id: mode
+        run: |
+          FAST=0
+          if [ "${{ github.event_name }}" = "push" ]; then
+            ch=$(git diff --name-only "${{ github.event.before }}" "${{ github.sha }}" 2>/dev/null || echo scripts/)
+            echo "$ch"
+            echo "$ch" | grep -qE '^scripts/' || FAST=1
+          fi
+          echo "fast=$FAST" >> "$GITHUB_OUTPUT"; echo "Szybki tryb: $FAST"
+
+      - name: Dane z ostatniej publikacji (szybki tryb)
+        id: prev
+        if: steps.mode.outputs.fast == '1'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=github-pages&per_page=1" --jq '.artifacts[0].id')
+          gh api "repos/${{ github.repository }}/actions/artifacts/$id/zip" > /tmp/p.zip
+          mkdir -p /tmp/prev && unzip -q /tmp/p.zip -d /tmp/prev && tar -xf /tmp/prev/artifact.tar -C /tmp/prev
+          test -s /tmp/prev/data/catalog.json
+          rm -rf data && cp -r /tmp/prev/data data && echo "Dane z artefaktu $id: $(du -sh data | cut -f1)"
 
       - name: Przywróć stan (cache danych)
+        if: steps.prev.outcome != 'success'
         uses: actions/cache/restore@v4
         with:
           path: state
@@ -34,6 +63,7 @@ jobs:
             kinoteka-state-44999661756
 
       - name: Wczytaj stan z gałęzi „state” (pewniejsze niż cache)
+        if: steps.prev.outcome != 'success'
         run: |
           mkdir -p state
           if git fetch --depth 1 origin state 2>/dev/null; then
@@ -43,19 +73,23 @@ jobs:
           fi
 
       - uses: actions/setup-python@v5
+        if: steps.prev.outcome != 'success'
         with:
           python-version: "3.12"
 
       - name: Biblioteki obliczeniowe
+        if: steps.prev.outcome != 'success'
         run: pip install numpy pandas scipy pillow
 
       - name: Dane MovieLens (cache)
+        if: steps.prev.outcome != 'success'
         uses: actions/cache@v4
         with:
           path: ml
           key: movielens-ml-32m
 
       - name: Pobierz dane (Filmweb, TMDB, IMDb, OMDb, Wikidata)
+        if: steps.prev.outcome != 'success'
         timeout-minutes: 95
         continue-on-error: true
         env:
@@ -67,14 +101,14 @@ jobs:
         run: python scripts/update_data.py
 
       - name: Zapisz stan
-        if: always() && hashFiles('state/**') != ''
+        if: always() && steps.prev.outcome != 'success' && hashFiles('state/**') != ''
         uses: actions/cache/save@v4
         with:
           path: state
           key: kinoteka-st2-${{ github.run_id }}
 
       - name: Zapisz stan w gałęzi „state”
-        if: always() && hashFiles('state/state.json.gz') != ''
+        if: always() && steps.prev.outcome != 'success' && hashFiles('state/state.json.gz') != ''
         run: |
           set -e
           tmp=$(mktemp -d); cp state/state.json.gz "$tmp/"
