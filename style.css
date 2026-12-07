@@ -312,3 +312,22 @@ input.search{width:100%;box-sizing:border-box;padding:11px 14px;border-radius:12
 .slrow{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--tx2)}
 .slrow span{width:84px}.slrow span:last-child{text-align:right}
 .slrow input{flex:1;accent-color:var(--tint)}
+/* DNA arcydzieł */
+.dna-hero{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:6px 0 4px}
+.dna-hero div{background:var(--bg2);border-radius:14px;padding:12px 8px;text-align:center}
+.dna-hero b{display:block;font:700 22px/1.1 var(--sfd);color:var(--tx)}
+.dna-hero span{font-size:11.5px;color:var(--tx2)}
+.f-chips.wrap{margin:0 0 6px}.f-chips.wrap .chip{white-space:normal;text-align:left}
+.f-chips .chip small{color:var(--tint);font-weight:700;margin-left:3px}
+.d-sub{margin:16px 0 8px;font:600 13px var(--sf);text-transform:uppercase;letter-spacing:.5px;color:var(--tx2)}
+.dna-tbl{background:var(--bg2);border-radius:var(--r);overflow:hidden}
+.dna-tbl div{display:grid;grid-template-columns:1fr auto;grid-template-areas:"n b" "e b";gap:1px 12px;padding:10px 14px;border-top:.5px solid var(--sep,rgba(128,128,128,.2))}
+.dna-tbl div:first-child{border-top:0}
+.dna-tbl span{grid-area:n;font-size:15.5px;font-weight:500}.dna-tbl em{grid-area:e;font-style:normal;font-size:12.5px;color:var(--tx2)}
+.dna-tbl b{grid-area:b;align-self:center;font:700 17px var(--sfd);color:var(--good,#30d158)}
+.dna-tbl.neg b{color:var(--bad,#ff453a)}
+.dna-num{display:grid;gap:12px}
+.dna-num>div{display:grid;grid-template-columns:1fr 38%;gap:2px 12px;align-items:center}
+.dna-num b{font-size:15px;font-weight:600}.dna-num span:last-child{grid-column:1/-1;font-size:12.5px;color:var(--tx2)}
+.dbar{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
+.dbar i{display:block;height:100%;border-radius:4px;background:var(--good,#30d158)}.dbar i.neg{background:var(--bad,#ff453a)}

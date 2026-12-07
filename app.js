@@ -882,7 +882,8 @@ function viewProfile() {
   <div class="section-h">Co mówią o Tobie Twoje wybory</div>
   <div class="arch"><ul class="reasons">${traits.map(t => `<li>${t}</li>`).join('')}</ul></div>
   ${drift.length ? `<div class="note">Zmiana w ostatnich 2 latach: ${drift.join('; ')}.</div>` : ''}
-  <button class="quick" data-prof="gust" style="margin-top:14px"><i style="background:linear-gradient(135deg,#30d158,#0a84ff)">♥</i><div><b>Mój gust</b><span>${Object.values(S.local.taste || {}).filter(Boolean).length} reguł i to, czego model nauczył się z Twoich ocen</span></div></button>`;
+  <button class="quick" data-dna="fam" style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff375f)">✦</i><div><b>DNA Twoich arcydzieł</b><span>Rodziny, wyróżniki i liczby Twoich ocen 9–10</span></div></button>
+  <button class="quick" data-prof="gust" style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#0a84ff)">♥</i><div><b>Mój gust</b><span>${Object.values(S.local.taste || {}).filter(Boolean).length} reguł i to, czego model nauczył się z Twoich ocen</span></div></button>`;
 }
 
 /* ================================================================== NASTRÓJ: lekko ↔ ciężko */
@@ -1129,7 +1130,7 @@ function card(t, mode) {
   const nsb = nsv ? `<span class="aw nsv">✦ ${esc(nsv.l)} · ${dpl(nsv.d)}</span>` : '';
   const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 5)
     .map(([id]) => { const pi = provInfo(id); return pi?.[1] ? `<img src="${IMG}w45${pi[1]}" alt="${esc(pi[0])}" title="${esc(pi[0])}" loading="lazy">` : ''; }).join('');
-  const why = mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
+  const why = mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
     : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span></div>` : '';
   return `<button class="card" data-id="${t.id}">
@@ -1205,9 +1206,11 @@ function viewRec() {
     html += `<button class="quick" data-sl-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#8e8e93,#48484a)">⚙︎</i><div><b>Dostosuj propozycje</b><span>${slSummary()}</span></div></button>`;
     html += `<button class="quick" data-quick style="margin-top:8px"><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
     html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
+    html += `<button class="quick" data-dna="cand" style="margin-top:8px"><i style="background:linear-gradient(135deg,#ffd60a,#ff375f)">✦</i><div><b>DNA Twoich arcydzieł</b><span>Co łączy Twoje 9–10 – i które tytuły mają największą szansę na kolejną 10</span></div></button>`;
     html += `<button class="quick" data-duelskip style="margin-top:8px"><i style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">⚔︎</i><div><b>Pojedynki</b><span>Który z dwóch filmów był lepszy? Rozróżnia tytuły o tej samej ocenie</span></div></button>`;
     const ns = newSvcRecs(items);
     if (ns.length) html += `<div class="section-h">Nowe na Twoich serwisach<small>ostatni miesiąc · dopasowanie 7+</small></div>${list(ns.slice(0, 8), 'newsvc')}${ns.length > 8 ? `<button class="linkbtn" data-chip="newSvc" style="margin:6px 0 0">Pokaż wszystkie (${ns.length}) ›</button>` : ''}`;
+    html += dnaShelf();
     html += collCards();
     const rs = retroShelf(items);
     if (rs.items.length) html += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
@@ -1486,6 +1489,7 @@ async function openDetail(id) {
   </div>
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
+  ${!mine && S._dna?.v?.prob.get(t.id) >= .2 ? (() => { const D = S._dna.v, pr = D.prob.get(t.id); return `<div class="d-sec"><h3>DNA Twoich arcydzieł</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%). Najbliżej: ${esc(D.near(t).join(', '))}.</p></div>`; })() : ''}
   ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
@@ -1868,7 +1872,7 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
   if (el.dataset.slOpen != null) { openSliders(); return; }
@@ -1881,6 +1885,7 @@ document.addEventListener('click', e => {
     return;
   }
   if (el.dataset.pickset) { const [k, v] = el.dataset.pickset.split(':'); S.pickA[k] = v; openPick(); return; }
+  if (el.dataset.dna) { openDna(el.dataset.dna); return; }
   if (el.dataset.coll) { openColl(el.dataset.coll); return; }
   if (el.dataset.fest != null) { openFest(); return; }
   if (el.dataset.year) { S.yearSel = el.dataset.year; render(); return; }
@@ -2432,4 +2437,251 @@ function openSliders() {
     <div class="section-h">Jak działa teraz model</div>
     <div class="note">Dobrane na Twoich ocenach: ${tn.gb ? `drzewa decyzyjne (siła ${tn.gb})` : 'model liniowy (drzewa nie poprawiły trafności)'} · ${tn.norm ? 'oceny przeliczane na Twoją obecną skalę' : 'oceny w surowej skali'} · starsze oceny tracą wagę po ok. ${tn.half || 4} latach.${tn.mae2 ? ` Średni błąd w walidacji: ±${fmt(tn.mae2, 2)}.` : ''}</div>`;
   $('#sheet').hidden = false;
+}
+
+/* ================================================================== DNA ARCYDZIEŁ – co wynika z Twoich ocen 9–10
+   Warstwy: 1) skala i zgoda z widzami, 2) wyróżniki cech (lift z wygładzaniem i test z),
+   3) profil liczbowy (efekt Cohena: 9–10 vs reszta i vs 8), 4) rodziny arcydzieł (k-medoidy na podobieństwie),
+   5) synergie cech, 6) model „szansy na 9–10” – regresja logistyczna, walidacja 5-krotna (AUC),
+   cechy liczone bez przecieku (leave-one-out / tylko z części uczącej).                                  */
+const DNA_TOP = 9, DNA_M = 4;
+const dnaQ = t => { const q = [t.fr, t.ir].filter(Boolean); return q.length ? q.reduce((a, b) => a + b, 0) / q.length : null; };
+const DENSE_NAMES = ['ocena IMDb', 'ocena Filmwebu', 'krytycy ponad widzów', 'popularność', 'rok produkcji', 'serial', 'długość', 'nagrody', 'widzowie o podobnym guście (MovieLens)', 'pewność MovieLens',
+  'Rotten Tomatoes ponad IMDb', 'Metacritic ponad IMDb', 'ciężar tematu', 'Twoi krytycy z Filmwebu', 'średnia Twoich krytyków', 'polaryzacja ocen widzów', 'udział ocen 9–10 na Filmwebie', 'kolejna część serii',
+  'Twoje oceny poprzednich części', 'jasność plakatu', 'nasycenie plakatu', 'ciepło plakatu', 'tempo', 'kameralność', 'słownik Twoich krytyków', 'wyróżniki Twoich arcydzieł', 'podobieństwo do Twoich 9–10'];
+function dnaLabel(f) {
+  const k = f[0], v = f.slice(1);
+  if (k === 'g') return (genreName(v) || '').toLowerCase() || null;
+  if (k === 'h') return THEME_NAMES[v] || v;
+  if (k === 'r') return REGION_NAMES[v] || v;
+  if (k === 'c') return COUNTRY[v] || v;
+  if (k === 'd') return v + ' (reż.)';
+  if (k === 'w') return v + ' (scen.)';
+  if (k === 'a') return v;
+  if (k === 'k') return KWN(v) ? '„' + KWN(v) + '”' : null;
+  if (k === 'l') return 'język ' + v;
+  if (k === 'y') return v + '–' + (+v + 9);
+  return null;
+}
+function dnaCounts(R) { const n = new Map(); for (const s of R) for (const f of feats(s.t)) { const x = n.get(f) || [0, 0]; x[0]++; if (s.top) x[1]++; n.set(f, x); } return n; }
+function dnaLsc(t, C, base, self) {   // suma wygładzonych log-liftów cech tytułu (self → bez własnego wkładu)
+  let s = 0, c = 0;
+  for (const f of feats(t)) {
+    const x = C.get(f); if (!x) continue;
+    const nf = x[0] - (self ? 1 : 0), kf = x[1] - (self && self.top ? 1 : 0); if (nf < 2) continue;
+    s += Math.log((kf + base * DNA_M) / (nf + DNA_M) / base) * Math.min(1, nf / 6); c++;
+  }
+  return c ? s / Math.sqrt(c) : 0;
+}
+function dnaKnn(t, TOPS, LOWS, selfId) {
+  const top5 = arr => { const v = []; for (const a of arr) if (a.id !== selfId) v.push(simTo(a, t)); v.sort((x, y) => y - x); const k = v.slice(0, 5); return k.length ? k.reduce((x, y) => x + y, 0) / k.length : 0; };
+  return top5(TOPS) - top5(LOWS);
+}
+function logitFit(X, y, lam = 1, it = 250) {
+  const d = X[0].length, n = X.length, mu = Array(d).fill(0), sd = Array(d).fill(0);
+  for (const x of X) for (let j = 0; j < d; j++) mu[j] += x[j] / n;
+  for (const x of X) for (let j = 0; j < d; j++) sd[j] += (x[j] - mu[j]) ** 2 / n;
+  for (let j = 0; j < d; j++) sd[j] = Math.sqrt(sd[j]) || 1;
+  const Z = X.map(x => x.map((v, j) => (v - mu[j]) / sd[j]));
+  const w = Array(d).fill(0); const pb = y.reduce((a, b) => a + b, 0) / n; let b = Math.log(pb / (1 - pb));
+  for (let k = 0; k < it; k++) {
+    const g = Array(d).fill(0); let gb = 0;
+    for (let i = 0; i < n; i++) { const e = 1 / (1 + Math.exp(-(dot(w, Z[i]) + b))) - y[i]; gb += e; for (let j = 0; j < d; j++) g[j] += e * Z[i][j]; }
+    for (let j = 0; j < d; j++) w[j] -= .5 * (g[j] / n + lam * w[j] / n);
+    b -= .5 * gb / n;
+  }
+  return { w, b, mu, sd, p: x => 1 / (1 + Math.exp(-(b + x.reduce((s, v, j) => s + w[j] * (v - mu[j]) / sd[j], 0)))) };
+}
+function auc(sc, y) {
+  const idx = sc.map((s, i) => i).sort((a, b) => sc[a] - sc[b]); let rk = 0, np = 0;
+  idx.forEach((i, r) => { if (y[i]) { rk += r + 1; np++; } });
+  const nn = y.length - np; return np && nn ? (rk - np * (np + 1) / 2) / (np * nn) : .5;
+}
+
+function dnaData() {
+  if (S._dna && S._dna.model === S.model && S._dna.n === S.myRatings.size) return S._dna.v;
+  const v = dnaCompute(); S._dna = { model: S.model, n: S.myRatings.size, v }; return v;
+}
+function dnaCompute() {
+  const R = [];
+  for (const [id, r] of S.myRatings) { const t = S.byId.get(id); if (t) R.push({ t, id, r: r.r, date: r.date, top: r.r >= DNA_TOP }); }
+  const T = R.filter(s => s.top); if (T.length < 8 || R.length < 40) return null;
+  const base = T.length / R.length, rest = R.filter(s => !s.top);
+  const out = { R, T, base, n10: T.filter(s => s.r === 10).length };
+
+  /* 1. skala i zgoda z widzami */
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  out.qTop = avg(T.map(s => dnaQ(s.t)).filter(Boolean)); out.qRest = avg(rest.map(s => dnaQ(s.t)).filter(Boolean));
+  out.disc = T.filter(s => dnaQ(s.t) && dnaQ(s.t) < 7.2).sort((a, b) => dnaQ(a.t) - dnaQ(b.t));
+  out.canon = T.filter(s => dnaQ(s.t) >= 8).length;
+  out.own = T.filter(s => dnaQ(s.t)).sort((a, b) => (b.r - dnaQ(b.t)) - (a.r - dnaQ(a.t))).slice(0, 6);
+  const byT = k => { const a = R.filter(s => typ(s.t) === k); return [a.length, a.filter(s => s.top).length]; };
+  out.films = byT('m'); out.series = byT('t');
+  const yr = {}; for (const s of R) { const y = (s.date || '').slice(0, 4); if (y > '2001') { (yr[y] = yr[y] || [0, 0])[0]++; if (s.top) yr[y][1]++; } }
+  out.years = Object.entries(yr).filter(([, x]) => x[0] >= 15).sort();
+
+  /* 2. wyróżniki i pułapki */
+  const C = dnaCounts(R), feat = [];
+  for (const [f, [nf, kf]] of C) {
+    if (f[0] === 'l' || !dnaLabel(f)) continue;
+    const p = (kf + base * DNA_M) / (nf + DNA_M), z = (kf - nf * base) / Math.sqrt(nf * base * (1 - base));
+    feat.push({ f, nf, kf, p, lift: p / base, z });
+  }
+  const seen = new Set(), sig = x => R.filter(s => s.top && feats(s.t).includes(x.f)).map(s => s.id).join();
+  out.pos = feat.filter(x => x.kf >= ('ak'.includes(x.f[0]) ? 3 : 2) && x.z > 1 && x.lift > 1.3).sort((a, b) => b.z - a.z)
+    .filter(x => { const s = x.nf + ':' + sig(x); if (seen.has(s)) return false; seen.add(s); return true; }).slice(0, 14);
+  out.neg = feat.filter(x => x.nf >= 8 && 'ghrcdy'.includes(x.f[0]) && x.kf <= x.nf * base * .45).sort((a, b) => a.z - b.z).slice(0, 6);
+
+  /* 5. synergie */
+  const P = out.pos.filter(x => !'ak'.includes(x.f[0])).slice(0, 12).concat(feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.nf >= 10 && x.kf >= 3 && x.lift >= 1).sort((a, b) => b.lift - a.lift).slice(0, 12));
+  const PU = [...new Map(P.map(x => [x.f, x])).values()], FS = R.map(s => new Set(feats(s.t)));
+  out.syn = [];
+  for (let i = 0; i < PU.length; i++) for (let j = i + 1; j < PU.length; j++) {
+    const a = PU[i], b = PU[j]; if (a.f[0] === b.f[0] && 'ry'.includes(a.f[0])) continue;
+    if ((a.f[0] === 'c' && b.f[0] === 'r') || (a.f[0] === 'r' && b.f[0] === 'c')) continue;
+    let n = 0, k = 0; R.forEach((s, ix) => { if (FS[ix].has(a.f) && FS[ix].has(b.f)) { n++; if (s.top) k++; } });
+    if (k < 3) continue;
+    const p = (k + base * DNA_M) / (n + DNA_M);
+    if (p > 1.2 * Math.max(a.p, b.p)) out.syn.push({ a, b, n, k, p });
+  }
+  out.syn.sort((x, y) => y.p - x.p); out.syn = out.syn.slice(0, 5);
+
+  /* 3. profil liczbowy */
+  const ATTR = [
+    ['dłuższe', 'krótsze', t => t.len, v => Math.round(v) + ' min'],
+    ['nowsze', 'starsze', t => t.y, v => String(Math.round(v))],
+    ['popularniejsze', 'mniej znane', t => (t.iv || t.tv * 20) ? Math.log10(1 + (t.iv || t.tv * 20)) : null, v => kfmt(Math.round(10 ** v)) + ' głosów'],
+    ['wyżej oceniane przez widzów', 'niżej oceniane przez widzów', dnaQ, v => fmt(v)],
+    ['bardziej cenione przez krytyków niż widzów', 'bardziej cenione przez widzów niż krytyków', t => { const c = zq(t, 'rt') ?? zq(t, 'mc'), i = zq(t, 'ir'); return c != null && i != null ? c - i : null; }, v => (v > 0 ? '+' : '') + fmt(v, 1) + ' σ'],
+    ['poważniejsze', 'lżejsze', heaviness, v => fmt(v, 2)],
+    ['wolniejsze, refleksyjne', 'szybsze, dynamiczne', t => -tempo(t)[0], v => fmt(v, 2)],
+    ['dzielące widzów', 'oceniane zgodnie', t => t.fsd, v => fmt(v, 2)],
+    ['częściej z 9–10 od widzów Filmwebu', 'rzadziej z 9–10 od widzów Filmwebu', t => t.f9, v => Math.round(v * 100) + '%'],
+    ['częściej nagradzane', 'rzadziej nagradzane', t => (t.aw || []).length ? 1 : 0, v => Math.round(v * 100) + '%'],
+    ['z ciemniejszymi, chłodniejszymi plakatami', 'z jaśniejszymi plakatami', t => t.pc ? -t.pc[0] : null, v => fmt(-v, 2)],
+  ];
+  const stat = (A, fn) => { const a = A.map(s => fn(s.t)).filter(x => x != null && isFinite(x)); const m = avg(a); return a.length >= 4 ? [m, Math.sqrt(avg(a.map(x => (x - m) ** 2))), a.length] : null; };
+  const eight = R.filter(s => s.r === 8);
+  out.attr = ATTR.map(([up, dn, fn, fmtv]) => {
+    const a = stat(T, fn), b = stat(rest, fn), c = stat(eight, fn); if (!a || !b) return null;
+    const sp = Math.sqrt((a[1] ** 2 + b[1] ** 2) / 2) || 1, d = (a[0] - b[0]) / sp, d8 = c ? (a[0] - c[0]) / (Math.sqrt((a[1] ** 2 + c[1] ** 2) / 2) || 1) : 0;
+    return { up, dn, d, d8, top: fmtv(a[0]), rest: fmtv(b[0]), eight: c ? fmtv(c[0]) : '–' };
+  }).filter(Boolean);
+
+  /* 4. rodziny arcydzieł (k-medoidy) */
+  const n = T.length, Sm = T.map(a => T.map(b => a === b ? 1 : simTo(a.t, b.t)));
+  const K = Math.max(2, Math.min(6, Math.round(n / 9)));
+  const dens = Sm.map(r => r.reduce((x, y) => x + y, 0));
+  let med = [dens.indexOf(Math.max(...dens))];
+  while (med.length < K) { let bi = -1, bv = -1; for (let i = 0; i < n; i++) { if (med.includes(i)) continue; const v = (1 - Math.max(...med.map(m => Sm[i][m]))) * dens[i]; if (v > bv) { bv = v; bi = i; } } med.push(bi); }
+  let asg = [];
+  for (let it = 0; it < 12; it++) {
+    asg = Sm.map(r => { let b = 0; med.forEach((m, k) => { if (r[m] > r[med[b]]) b = k; }); return b; });
+    const nm = med.map((m, k) => { const mem = asg.map((a, i) => a === k ? i : -1).filter(i => i >= 0); let b = m, bv = -1; for (const i of mem) { const v = mem.reduce((s, j) => s + Sm[i][j], 0); if (v > bv) { bv = v; b = i; } } return b; });
+    if (nm.join() === med.join()) break; med = nm;
+  }
+  const fAll = f => (C.get(f)?.[0] || 0) / R.length;
+  out.fam = med.map((m, k) => {
+    const mem = T.filter((s, i) => asg[i] === k).sort((a, b) => b.r - a.r || (dnaQ(b.t) || 0) - (dnaQ(a.t) || 0));
+    const cnt = {}; for (const s of mem) for (const f of feats(s.t)) if ('ghrcdy'.includes(f[0])) cnt[f] = (cnt[f] || 0) + 1;
+    const used = new Set(), lab = Object.entries(cnt).filter(([, c]) => c >= Math.max(2, mem.length * .4))
+      .map(([f, c]) => [f, (c / mem.length) * Math.log((c / mem.length + .02) / (fAll(f) + .02))]).sort((a, b) => b[1] - a[1])
+      .filter(([f]) => { const g = 'gh'.includes(f[0]) ? 'gh' : 'rc'.includes(f[0]) ? 'rc' : f[0]; if (used.has(g) && g !== 'gh') return false; used.add(g); return !!dnaLabel(f); }).slice(0, 3).map(([f]) => dnaLabel(f));
+    const ya = avg(mem.map(s => s.t.y).filter(Boolean)), la = avg(mem.map(s => s.t.len).filter(Boolean)), hv = avg(mem.map(s => heaviness(s.t)));
+    return { id: k, mem, name: lab.length ? lab.join(' · ') : 'Osobne strzały', sub: [ya ? 'średnio ' + Math.round(ya) : null, la ? Math.round(la) + ' min' : null, hv > .35 ? 'ciężkie' : hv < -.1 ? 'lżejsze' : 'pośrodku'].filter(Boolean).join(' · ') };
+  }).filter(f => f.mem.length >= 2).sort((a, b) => b.mem.length - a.mem.length);
+  out.solo = T.filter((s, i) => !out.fam.some(f => f.mem.includes(s)));
+
+  /* 6. model szansy na 9–10 – walidacja 5-krotna */
+  const LOWS = R.filter(s => s.r <= 6).map(s => s.t);
+  const row = (t, Cc, TOPS, LW, self) => [...dense(t), dnaLsc(t, Cc, base, self), dnaKnn(t, TOPS, LW, self ? t.id : null)];
+  const order = R.map((s, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), oof = Array(R.length).fill(0), y = R.map(s => s.top ? 1 : 0);
+  for (let fo = 0; fo < 5; fo++) {
+    const te = new Set(order.filter((_, i) => i % 5 === fo)), tr = R.filter((_, i) => !te.has(i));
+    const Ct = dnaCounts(tr), bt = tr.filter(s => s.top).length / tr.length, TT = tr.filter(s => s.top).map(s => s.t), LT = tr.filter(s => s.r <= 6).map(s => s.t);
+    const rowt = (t, self) => [...dense(t), dnaLsc(t, Ct, bt, self), dnaKnn(t, TT, LT, self ? t.id : null)];
+    const M = logitFit(tr.map(s => rowt(s.t, s)), tr.map(s => s.top ? 1 : 0), 8);
+    for (const i of te) oof[i] = M.p(rowt(R[i].t, null));
+  }
+  out.auc = auc(oof, y);
+  const dec = oof.map((p, i) => [p, y[i]]).sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(R.length / 10));
+  out.prec = dec.reduce((s, x) => s + x[1], 0) / dec.length;
+  const TOPS = T.map(s => s.t), M = logitFit(R.map(s => row(s.t, C, TOPS, LOWS, s)), y, 8);
+  out.weights = M.w.map((w, j) => [DENSE_NAMES[j] || 'cecha ' + j, w]).filter(([n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
+
+  /* kandydaci */
+  out.prob = new Map();
+  const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7);
+  const famOf = new Map();
+  for (const t of pool) {
+    const p = M.p(row(t, C, TOPS, LOWS, null)); out.prob.set(t.id, p);
+    let bf = null, bs = 0; for (const f of out.fam) { const s = f.mem.map(m => simTo(m.t, t)).sort((a, b) => b - a).slice(0, 3); const v = s.reduce((a, b) => a + b, 0) / s.length; if (v > bs) { bs = v; bf = f; } }
+    famOf.set(t.id, [bf, bs]);
+  }
+  const why = t => {
+    const [f, s] = famOf.get(t.id) || [], hits = out.pos.filter(x => feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
+    const near = TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
+    return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
+  };
+  out.cand = pool.map(t => [out.prob.get(t.id) * (1 - .25 * famPenalty(t)) + .02 * ((S.preds.get(t.id) || 7) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, t]) => (t._dnaWhy = why(t), t));
+  const usedC = new Set();
+  for (const f of out.fam) {
+    f.recs = pool.filter(t => famOf.get(t.id)?.[0] === f).map(t => [famOf.get(t.id)[1] * 6 + out.prob.get(t.id) * 4 + ((S.preds.get(t.id) || 7) - 7) * .3, t]).sort((a, b) => b[0] - a[0])
+      .map(([, t]) => t).filter(t => !usedC.has(t.id)).slice(0, 8);
+    f.recs.forEach(t => { usedC.add(t.id); t._dnaWhy = t._dnaWhy || why(t); });
+  }
+  out.near = t => TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
+  return out;
+}
+
+function dnaBar(d) { const w = Math.min(100, Math.abs(d) / 1.2 * 100); return `<span class="dbar"><i class="${d < 0 ? 'neg' : ''}" style="width:${w}%"></i></span>`; }
+function openDna(tab) {
+  S.dnaTab = tab || S.dnaTab || 'cand';
+  const D = dnaData(), body = $('#sheet .sheet-body'); body.dataset.id = '';
+  const head = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">DNA Twoich arcydzieł</h2>`;
+  if (!D) { body.innerHTML = head + `<div class="note">Potrzebuję co najmniej 8 ocen 9–10 i 40 ocen w katalogu.</div>`; $('#sheet').hidden = false; return; }
+  const pct = x => Math.round(x * 100) + '%', ch = s => `<button class="chip" data-id="${s.t.id}">${esc(s.t.t)} <small>${s.r}</small></button>`;
+  const tabs = [['cand', 'Kandydaci'], ['fam', 'Rodziny'], ['feat', 'Wyróżniki'], ['num', 'Liczby'], ['how', 'Model']];
+  let h = head + `<div class="dna-hero"><div><b>${D.T.length}</b><span>ocen 9–10</span></div><div><b>${pct(D.base)}</b><span>wszystkich ocen</span></div><div><b>${D.fam.length}</b><span>rodzin</span></div><div><b>${fmt(D.auc, 2)}</b><span>AUC modelu</span></div></div>
+    <div class="seg seg5" style="margin:14px 0 6px">${tabs.map(([k, l]) => `<button data-dna="${k}" class="${S.dnaTab === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const tb = S.dnaTab;
+  if (tb === 'cand') {
+    h += `<div class="note">Tytuły, które według modelu wytrenowanego wyłącznie na Twoich 9–10 mają największą szansę dostać od Ciebie 9 albo 10. Model liczy osobno od zwykłej prognozy, więc to inna lista niż „Dla Ciebie”. Średnio ${pct(D.base)} Twoich ocen to 9–10 – u pierwszych na liście szansa sięga ${D.cand[0] ? pct(D.prob.get(D.cand[0].id)) : '–'}.</div>`
+      + `<div class="list">${D.cand.slice(0, 30).map(t => card(t, 'dna')).join('')}</div>`;
+  } else if (tb === 'fam') {
+    h += `<div class="note">Twoje 9–10 pogrupowane według podobieństwa (gatunek, tematy, twórcy, kraj, epoka, ton). Każda rodzina to inny „rodzaj zachwytu” – pod nią tytuły, które do niej pasują, a których nie znasz.</div>`;
+    for (const f of D.fam) h += `<div class="dna-fam"><div class="section-h" style="margin-top:22px">${esc(f.name)}<small>${f.mem.length} tytułów</small></div><div class="note" style="margin:0 0 8px">${esc(f.sub)}</div>
+      <div class="f-chips wrap">${f.mem.slice(0, 10).map(ch).join('')}</div>${f.recs.length ? `<div class="d-sub">Dla tej rodziny</div>${list(f.recs.slice(0, 5), 'dna')}` : ''}</div>`;
+    if (D.solo.length) h += `<div class="section-h" style="margin-top:22px">Osobne strzały<small>${D.solo.length}</small></div><div class="note" style="margin:0 0 8px">Zachwyty, które nie pasują do żadnej rodziny – tu model ma najmniej podpowiedzi.</div><div class="f-chips wrap">${D.solo.map(ch).join('')}</div>`;
+  } else if (tb === 'feat') {
+    h += `<div class="section-h">Co podnosi szansę na 9–10</div><div class="note">Cechy, które w Twoich 9–10 występują wyraźnie częściej niż w pozostałych ocenach (wygładzone, z testem istotności – pojedyncze przypadki nie liczą się).</div>
+      <div class="dna-tbl">${D.pos.map(x => `<div><span>${esc(dnaLabel(x.f))}</span><em>${x.kf} z ${x.nf} · ${pct(x.kf / x.nf)}</em><b>×${fmt(x.lift, 1)}</b></div>`).join('')}</div>`;
+    if (D.syn.length) h += `<div class="section-h">Synergie</div><div class="note">Połączenia, które razem działają mocniej niż każda cecha osobno.</div>
+      <div class="dna-tbl">${D.syn.map(s => `<div><span>${esc(dnaLabel(s.a.f))} + ${esc(dnaLabel(s.b.f))}</span><em>osobno ${pct(s.a.kf / s.a.nf)} / ${pct(s.b.kf / s.b.nf)} → razem ${s.k} z ${s.n}</em><b>${pct(s.k / s.n)}</b></div>`).join('')}</div>`;
+    if (D.neg.length) h += `<div class="section-h">Pułapki</div><div class="note">Oglądasz tego sporo, ale prawie nigdy nie dajesz 9–10 – takie tytuły bywają „dobre, ale nie wybitne”.</div>
+      <div class="dna-tbl neg">${D.neg.map(x => `<div><span>${esc(dnaLabel(x.f))}</span><em>${x.kf} z ${x.nf} ocen</em><b>${pct(x.kf / x.nf)}</b></div>`).join('')}</div>`;
+  } else if (tb === 'num') {
+    const A = D.attr.filter(a => Math.abs(a.d) >= .15).sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    h += `<div class="section-h">Twoje 9–10 na tle reszty</div><div class="note">Różnica w odchyleniach standardowych (efekt Cohena): pasek pokazuje siłę, kolor – kierunek.</div>
+      <div class="dna-num">${A.map(a => `<div><b>${esc(a.d > 0 ? a.up : a.dn)}</b>${dnaBar(a.d)}<span>9–10: ${esc(a.top)} · reszta: ${esc(a.rest)}</span></div>`).join('') || '<div class="note">Brak wyraźnych różnic.</div>'}</div>`;
+    const E = D.attr.filter(a => Math.abs(a.d8) >= .2).sort((a, b) => Math.abs(b.d8) - Math.abs(a.d8)).slice(0, 4);
+    h += `<div class="section-h">Co odróżnia 10 od 8</div><div class="note">Najcieńsza granica: czym Twoje 9–10 różnią się od filmów, które oceniłeś na 8.</div>
+      <div class="dna-num">${E.map(a => `<div><b>${esc(a.d8 > 0 ? a.up : a.dn)}</b>${dnaBar(a.d8)}<span>9–10: ${esc(a.top)} · ósemki: ${esc(a.eight)}</span></div>`).join('') || '<div class="note">9–10 i 8 wyglądają w liczbach podobnie – granicę wyznaczają twórcy i tematy (zakładka Wyróżniki).</div>'}</div>`;
+    h += `<div class="section-h">Ty a widzowie</div><div class="note">Średnia ocena widzów (Filmweb/IMDb) dla Twoich 9–10: <b>${fmt(D.qTop)}</b>, dla pozostałych: <b>${fmt(D.qRest)}</b>. ${D.canon} z ${D.T.length} to uznany kanon (8+ u widzów).
+      Filmy: ${D.films[1]} z ${D.films[0]} (${pct(D.films[1] / Math.max(1, D.films[0]))}) · seriale: ${D.series[1]} z ${D.series[0]} (${pct(D.series[1] / Math.max(1, D.series[0]))}).</div>`;
+    if (D.own.length) h += `<div class="d-sub">Najbardziej „Twoje” – najwyżej ponad ocenę widzów</div><div class="f-chips wrap">${D.own.map(ch).join('')}</div>`;
+    if (D.disc.length) h += `<div class="d-sub">Odkrycia – kochasz, widzowie poniżej 7,2</div><div class="f-chips wrap">${D.disc.map(ch).join('')}</div>`;
+    if (D.years.length > 1) h += `<div class="d-sub">Udział 9–10 w kolejnych latach oceniania</div><div class="dna-tbl">${D.years.map(([y, x]) => `<div><span>${y}</span><em>${x[1]} z ${x[0]}</em><b>${pct(x[1] / x[0])}</b></div>`).join('')}</div>`;
+  } else {
+    h += `<div class="section-h">Jak to policzono</div><div class="note">Sześć warstw: zgoda z widzami → wyróżniki cech (lift z wygładzaniem i testem istotności) → profil liczbowy (efekt Cohena) → rodziny (k-medoidy na podobieństwie tytułów) → synergie par cech → model szansy na 9–10 (regresja logistyczna na ${DENSE_NAMES.length} sygnałach, w tym podobieństwie do Twoich arcydzieł i wyróżnikach liczonych bez przecieku).</div>
+      <div class="section-h">Trafność</div><div class="note">Walidacja 5-krotna na Twoich ocenach: AUC <b>${fmt(D.auc, 2)}</b> (0,5 = losowo, 1 = idealnie). W 10% tytułów, które model ocenił najwyżej, <b>${pct(D.prec)}</b> to faktycznie Twoje 9–10 – średnio jest ich ${pct(D.base)}, czyli ${fmt(D.prec / D.base, 1)}× częściej.${D.auc < .62 ? ' Sygnał jest na razie słaby – więcej ocen 9–10 i 1–6 go wzmocni.' : ''}</div>
+      <div class="section-h">Najsilniejsze sygnały</div><div class="dna-num">${D.weights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} szansę na 9–10</span></div>`).join('')}</div>`;
+  }
+  body.innerHTML = h; $('#sheet').hidden = false;
+}
+function dnaShelf() {
+  const ok = S._dna && S._dna.model === S.model && S._dna.n === S.myRatings.size;
+  if (!ok) { setTimeout(() => { dnaData(); const el = $('#dnaShelf'); if (el && S.tab === 'rec') el.outerHTML = dnaShelf(); }, 60); return '<div id="dnaShelf"></div>'; }
+  const D = S._dna.v; if (!D || !D.cand.length) return '<div id="dnaShelf"></div>';
+  return `<div id="dnaShelf">${shelf('Kandydaci na Twoją 10', D.cand.slice(0, 12), '<button class="linkbtn" data-dna="cand">analiza ›</button>')}</div>`;
 }
