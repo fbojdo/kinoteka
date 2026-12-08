@@ -339,3 +339,13 @@ input.search{width:100%;box-sizing:border-box;padding:11px 14px;border-radius:12
 .want-sum b{display:block;font:700 20px/1.1 var(--sfd);color:var(--tx)}.want-sum span{font-size:12px;color:var(--tx2)}
 .want-sum button.on{background:var(--good,#30d158)}.want-sum button.on b,.want-sum button.on span{color:#fff}
 .want-sum button b{color:var(--good,#30d158)}
+/* szybkie akcje pod kartami */
+.list.wacts .cw{position:relative}
+.list.wacts .cw + .cw::before{content:"";position:absolute;top:0;left:96px;right:0;height:.5px;background:var(--sep);z-index:1}
+.list.wacts .card + .card::before{display:none}
+.cact{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 12px 96px;margin-top:-4px}
+.cact button{font-size:12.5px;font-weight:600;padding:6px 10px;border-radius:999px;background:var(--fill);color:var(--tx)}
+.cact button[data-ca="rate"]{color:var(--tint)}
+.cact .cq{font-size:12.5px;color:var(--tx2);align-self:center;margin-right:2px}
+.cact .rn{min-width:32px;padding:6px 0;text-align:center}.cact .rn.wide{padding:6px 10px}
+.cdone{padding:14px 16px;font-size:14px;color:var(--tx2)}

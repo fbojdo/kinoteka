@@ -137,9 +137,9 @@ function mergeRatings() {
    „Nie dla mnie" i Twoich deklaracji. Cechy liczone metodą leave-one-out,
    a siła wygładzania dobierana automatycznie walidacją krzyżową.            */
 
-const GROUPS = ['g', 'h', 'k', 'd', 'w', 'a', 'c', 'r', 'l', 'y'];
-const BASE_LAMBDA = { g: 6, h: 5, k: 4, d: 1.5, w: 1.5, a: 2.5, c: 5, r: 5, l: 6, y: 8 };
-const SIMW = { g: 1, h: 1.5, k: 1, d: 4, w: 3, a: 1.2, c: .4, r: .6, l: .5, y: .5, t: .3 };
+const GROUPS = ['g', 'p', 'h', 'k', 'd', 'w', 'a', 'c', 'r', 'l', 'y'];
+const BASE_LAMBDA = { p: 5, g: 6, h: 5, k: 4, d: 1.5, w: 1.5, a: 2.5, c: 5, r: 5, l: 6, y: 8 };
+const SIMW = { p: 1.4, g: 1, h: 1.5, k: 1, d: 4, w: 3, a: 1.2, c: .4, r: .6, l: .5, y: .5, t: .3 };
 const TYPE_POOL = 4;   // ile „wirtualnych ocen" pożycza gust drugiego typu (film↔serial)
 let LAMBDA = { ...BASE_LAMBDA };
 let RIDGE = 4;
@@ -203,6 +203,7 @@ function feats(t) {
   if (t._f) return t._f;
   const f = new Set();
   for (const g of t.g || []) f.add('g' + g);
+  for (const g of t.fg || []) f.add('p' + g);   // gatunki Filmwebu (np. dramat sądowy, szpiegowski)
   for (const k of t.k || []) { f.add('k' + k); for (const h of kwThemes(String(k))) f.add('h' + h); }
   for (const d of t.d || []) f.add('d' + d);
   for (const w of (t.w || []).slice(0, 3)) f.add('w' + w);
@@ -372,7 +373,7 @@ function recencyW(date, half) {
 /** Prawdziwe oceny (opcjonalnie tylko sprzed daty) */
 /* „Więcej takich jak…” – podobieństwo do 1–3 wzorców (cechy ważone + ton + epoka), z domieszką dopasowania do Ciebie */
 function simTo(a, t) {
-  const fa = new Set(feats(a)); let o = 0;
+  const fa = a._fs || (feats(a), a._fs = new Set(a._f)); let o = 0;
   for (const f of feats(t)) if (fa.has(f)) o += SIMW[f[0]] || 1;
   const same = typ(a) === typ(t) ? SIMW.t : 0;
   const jac = (o + same) / (a._fn + t._fn - o - same);
@@ -402,15 +403,18 @@ function openLike(addId) {
 function renderLike() {
   const body = $('#sheet .sheet-body'); body.dataset.id = '';
   const q = (S.likeQ || '').toLowerCase();
-  const sugg = q.length >= 2 ? search(q).slice(0, 8) : [...S.myRatings.entries()].filter(([, r]) => r.r >= 9).map(([id]) => S.byId.get(id)).filter(Boolean).slice(0, 8);
+  const best = [...S.myRatings.entries()].filter(([, r]) => r.r >= 9).sort((a, b) => b[1].r - a[1].r || (b[1].date || '').localeCompare(a[1].date || '')).map(([id, r]) => [S.byId.get(id), r.r]).filter(x => x[0]);
+  const bestF = S.likeT ? best.filter(([t]) => typ(t) === S.likeT) : best;
+  const sugg = q.length >= 2 ? search(q).slice(0, 12) : bestF.slice(0, S.likeAll ? 999 : 30).map(x => x[0]);
   const res = likeResults(S.like);
   body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button>
   <h2 style="font:700 28px var(--sfd);margin:4px 0 6px">Więcej takich jak…</h2>
   <div class="note">Wybierz od 1 do 3 tytułów-wzorców. Szukam podobnych tonem, tematem, twórcami i stylem – i dopasowanych do Ciebie.</div>
   <div class="f-chips" style="margin:10px 0">${S.like.map(id => `<button class="chip on" data-likex="${id}">${esc(S.byId.get(id)?.t || id)} ✕</button>`).join('') || '<span class="note" style="margin:0">Brak wzorców</span>'}</div>
   <input id="likeq" class="search" type="search" placeholder="Szukaj tytułu-wzorca…" value="${esc(S.likeQ || '')}" autocomplete="off">
-  <div class="f-chips" style="margin:8px 0 4px">${sugg.filter(t => !S.like.includes(t.id)).map(t => `<button class="chip" data-likeadd="${t.id}">+ ${esc(t.t)}${t.y ? ` <small>${t.y}</small>` : ''}</button>`).join('')}</div>
-  ${q.length < 2 ? '<div class="note" style="margin:0 0 6px">Podpowiedzi: Twoje filmy na 9–10.</div>' : ''}
+  <div class="f-chips" style="margin:8px 0 4px">${sugg.filter(t => !S.like.includes(t.id)).map(t => { const r = S.myRatings.get(t.id)?.r; return `<button class="chip" data-likeadd="${t.id}">+ ${esc(t.t)}${r ? ` <small>${r}</small>` : t.y ? ` <small>${t.y}</small>` : ''}</button>`; }).join('')}</div>
+  ${q.length < 2 ? `<div class="seg" style="margin:6px 0 8px">${[['', 'Wszystkie'], ['m', 'Filmy'], ['t', 'Seriale']].map(([k, l]) => `<button data-liket="${k}" class="${(S.likeT || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="note" style="margin:0 0 6px">Twoje 10 i 9 (${bestF.length}), od dziesiątek.${bestF.length > 30 && !S.likeAll ? ' <button class="linkbtn" data-likeall>Pokaż wszystkie ›</button>' : ''}</div>` : ''}
   ${res.length ? `<div class="section-h">Podobne · ${res.length}</div>${list(res, 'like')}` : ''}`;
   $('#sheet').hidden = false;
 }
@@ -457,7 +461,7 @@ function weakSamples(mu) {
 
 /* Autostrojenie: wybiera siłę wygładzania gustu i regularyzację pod Twoje dane (3-krotna CV) */
 function autotune(real) {
-  const key = 'v2:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
+  const key = 'v3:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
   const cached = S.local.tune;
   if (cached && cached.key === key) return cached;
   if (real.length < 40) return { key, scale: 1, ridge: 4 };
@@ -524,6 +528,17 @@ function buildModel() {
   if (S.ruleK) for (const t of S.cat) S.preds.set(t.id, adjP(t, S.preds.get(t.id)));
   logPredictions();
   S.evalCache = null;
+  S.pred0 = new Map(S.preds); S.risk = null; S.blendOn = false;
+  clearTimeout(S._dnaT); S._dnaT = setTimeout(dnaRefresh, 350);
+}
+/* 1. wspólna prognoza: po przeliczeniu DNA łączy zwykłą prognozę z szansą na 9–10 i ryzykiem (wagi z walidacji) */
+function dnaRefresh() {
+  let D; try { D = dnaData(); } catch (e) { console.warn('DNA', e); return; }
+  if (!D) return;
+  S.risk = D.risk;
+  if (D.blend) { for (const id of D.prob.keys()) { const t = S.byId.get(id); if (t && t._blend != null) S.preds.set(id, t._blend); } S.blendOn = true; }
+  const el = $('#dnaShelf'); if (el) el.outerHTML = dnaShelf();
+  if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && D.blend) { const y = window.scrollY; render(); window.scrollTo(0, y); }
 }
 
 /* Dziennik przewidywań – żeby sprawdzić model na tym, co obejrzysz w przyszłości. */
@@ -601,9 +616,11 @@ function pearson(a, b) {
   return sa && sb ? sab / Math.sqrt(sa * sb) : 0;
 }
 
+const fwGenre = id => ((S.meta || {}).fwgenres || {})[id];
 function featLabel(f) {
   const k = f[0], v = f.slice(1);
   if (k === 'g') return genreName(v) ? 'gatunek ' + genreName(v).toLowerCase() : null;
+  if (k === 'p') return fwGenre(v) ? 'gatunek ' + fwGenre(v).toLowerCase() : null;
   if (k === 'h') return 'temat: ' + (THEME_NAMES[v] || v);
   if (k === 'k') return (S.meta.keywords || {})[v] ? 'motyw „' + S.meta.keywords[v] + '"' : null;
   if (k === 'd') return 'reżyser ' + v;
@@ -842,7 +859,7 @@ function viewProfile() {
   const seg = `<div class="seg seg5" style="margin:4px 0 14px">${[['portret', 'Portret'], ['gust', 'Mój gust'], ['hist', 'Historia'], ['stat', 'Statystyki'], ['rok', 'Rok']].map(([k, l]) => `<button data-prof="${k}" class="${part === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   if (part === 'gust') {
     const asp = aspectStats();
-    v.innerHTML = seg + declHTML() + (asp.length ? `<div class="section-h">Co decyduje o Twoich ocenach</div>
+    v.innerHTML = seg + `<button class="quick" data-sl-open style="margin:0 0 14px"><i style="background:linear-gradient(135deg,#8e8e93,#48484a)">⚙︎</i><div><b>Dostosuj propozycje</b><span>${slSummary()}</span></div></button>` + declHTML() + (asp.length ? `<div class="section-h">Co decyduje o Twoich ocenach</div>
     <table class="mini">${asp.map(([k, [g, b]]) => `<tr><td>${ASPECTS[k][0]}</td><td class="good">${g ? '▲ ' + g : ''}</td><td class="bad">${b ? '▼ ' + b : ''}</td></tr>`).join('')}</table>` : '') + `
     <div class="section-h">Skąd jest kino, które oglądasz</div><div class="note">${esc(regList)}</div>
     <div class="section-h">Tematy, do których wracasz</div>
@@ -929,7 +946,7 @@ function critRecommended(t) {   // polecają: wysoko u Twoich krytyków + co naj
   const a = critAvg(t);
   return a != null && (a >= 7.5 || (critSignal(t) ?? 0) >= .3) && (S.preds.get(t.id) ?? 0) >= 7;
 }
-function isSure(t) { const p = S.preds.get(t.id) || 0, u = (S.unc && S.unc.get(t.id)) || 9; return p - .5 * u >= 7.6; }
+function isSure(t) { const p = S.preds.get(t.id) || 0, u = (S.unc && S.unc.get(t.id)) || 9, r = S.risk && S.risk.get(t.id); return p - .5 * u >= 7.6 && !(r > .22); }
 
 /* ================================================================== MÓJ GUST – jawne reguły
    Klucze: s:specjalne, r:region, c:kraj, g:gatunek, h:temat. Poziomy: never (nie pokazuj),
@@ -1131,7 +1148,7 @@ function card(t, mode) {
   const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 5)
     .map(([id]) => { const pi = provInfo(id); return pi?.[1] ? `<img src="${IMG}w45${pi[1]}" alt="${esc(pi[0])}" title="${esc(pi[0])}" loading="lazy">` : ''; }).join('');
   const avb = mode === 'want' ? availBadge(t) : '';
-  const why = mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
+  const why = mode === 'crit' ? t._critWhy : mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
     : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span></div>` : '';
   return `<button class="card" data-id="${t.id}">
@@ -1141,9 +1158,14 @@ function card(t, mode) {
       <div class="scores">${sc.join('')}</div>${provs ? `<div class="provs">${provs}</div>` : ''}</div>${right}</button>`;
 }
 
-function list(items, mode) {
-  const shown = items.slice(0, S.limit);
-  return `<div class="list">${shown.map(t => card(t, mode)).join('')}</div>` +
+const ACT_MODES = new Set(['rec', 'dna', 'want', 'newsvc', 'crit', 'like', 'coll']);
+function cardActs(t, mode) {
+  const w = S.want.has(t.id);
+  return `<div class="cact" data-cid="${t.id}"><button data-ca="rate">✓ Widziałem – oceń</button><button data-ca="later">${mode === 'want' ? 'Usuń z listy' : w ? '★ Na liście' : '+ Na później'}</button><button data-ca="no">Nie dla mnie</button></div>`;
+}
+function list(items, mode, src) {
+  const shown = items.slice(0, S.limit), acts = ACT_MODES.has(mode);
+  return `<div class="list${acts ? ' wacts' : ''}" data-src="${esc(src || mode || '')}">${shown.map(t => acts ? `<div class="cw">${card(t, mode)}${cardActs(t, mode)}</div>` : card(t, mode)).join('')}</div>` +
     (items.length > S.limit ? `<button class="more" data-more>Pokaż więcej (${items.length - S.limit})</button>` : '');
 }
 
@@ -1188,7 +1210,7 @@ function newSvcRecs(items) {
 }
 function shelf(title, items, more) {
   if (!items.length) return '';
-  return `<div class="section-h">${esc(title)}${more ? `<small>${more}</small>` : ''}</div><div class="shelf">${items.map(tile).join('')}</div>`;
+  return `<div class="shelf-blk" data-shelfk="${esc(title)}"><div class="section-h">${esc(title)}${more ? `<small>${more}</small>` : ''}</div><div class="shelf" data-src="${esc(title)}">${items.map(tile).join('')}</div></div>`;
 }
 function hero(t) {
   const bg = t.bd ? `${IMG}w1280${t.bd}` : t.p ? `${IMG}w780${t.p}` : '';
@@ -1215,10 +1237,7 @@ function viewRec() {
     const pick = (arr, n) => { const out = []; for (const t of arr) { if (out.length >= n) break; if (!used.has(t.id)) { out.push(t); used.add(t.id); } } return out; };
     const top = pick(items.filter(t => t.p || t.bd), 1)[0];
     if (top) html += hero(top);
-    const rem = reminders();
-    if (rem.length) html += `<div class="section-h">Obejrzałeś?</div><div class="list">${rem.map(t => `<div class="card"><div class="poster" ${t.p ? `style="background-image:url('${IMG}w185${t.p}')"` : ''}></div><div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">Oglądałeś szczegóły niedawno – oceń, a model się poprawi</div><div class="btn-row" style="margin-top:6px"><button class="btn gold" data-remind="${t.id}" style="min-width:0;padding:8px">Oceń</button><button class="btn" data-remindx="${t.id}" style="min-width:0;padding:8px">Nie oglądałem</button></div></div></div>`).join('')}</div>`;
     html += `<button class="quick big" data-pick="start"><i style="background:linear-gradient(135deg,#ff375f,#bf5af2)">?</i><div><b>Nie wiem, co obejrzeć</b><span>4 stuknięcia – czas, nastrój, z kim, gdzie – i jeden pewny wybór</span></div></button>`;
-    html += `<button class="quick" data-sl-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#8e8e93,#48484a)">⚙︎</i><div><b>Dostosuj propozycje</b><span>${slSummary()}</span></div></button>`;
     html += `<button class="quick" data-quick style="margin-top:8px"><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
     html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
     html += `<button class="quick" data-dna="cand" style="margin-top:8px"><i style="background:linear-gradient(135deg,#ffd60a,#ff375f)">✦</i><div><b>DNA Twoich arcydzieł</b><span>Co łączy Twoje 9–10 – i które tytuły mają największą szansę na kolejną 10</span></div></button>`;
@@ -1230,16 +1249,18 @@ function viewRec() {
     const rs = retroShelf(items);
     if (rs.items.length) html += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
     html += `<button class="quick" data-fest style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)">🏆</i><div><b>Przewodnik festiwalowy</b><span>Cannes, Wenecja, Berlinale, Oscary – ostatnie edycje, ułożone dla Ciebie</span></div></button>`;
+    let shv = '';
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
-    html += shelf('Na Twoich serwisach', pick(mineSubs, 12));
-    html += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)).sort((a, b) => (availInfo(a).k === 'mine' ? 0 : 1) - (availInfo(b).k === 'mine' ? 0 : 1)), 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
-    html += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
-    html += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
-    html += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
-    html += shelf('Szpiegowskie dla Ciebie', pick(items.filter(t => feats(t).includes('hspy')), 12), '<button class="linkbtn" data-chip="themes:spy">wszystkie ›</button>');
-    html += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
-    html += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
-    html += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
+    shv += shelf('Na Twoich serwisach', pick(mineSubs, 12));
+    shv += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)).sort((a, b) => (availInfo(a).k === 'mine' ? 0 : 1) - (availInfo(b).k === 'mine' ? 0 : 1)), 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
+    shv += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
+    shv += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
+    shv += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
+    shv += shelf('Szpiegowskie dla Ciebie', pick(items.filter(t => feats(t).includes('hspy')), 12), '<button class="linkbtn" data-chip="themes:spy">wszystkie ›</button>');
+    shv += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
+    shv += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
+    shv += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
+    html += shelfOrder(shv);
     html += `<div class="section-h">Wszystkie rekomendacje</div>`;
   } else {
     const top = items.find(t => t.p || t.bd);
@@ -1314,15 +1335,34 @@ function viewMyCritics() {
   const C = S.critics || [], sel = S.critSel;
   let html = mineTabs('critics');
   if (!C.length) { $('#view').innerHTML = html + `<div class="empty">Dopasowuję krytyków do Twoich ocen – lista pojawi się po najbliższej aktualizacji danych.</div>`; return; }
-  html += `<div class="note">10 krytyków Filmwebu, których oceny najbardziej przypominają Twoje. Stuknij, żeby zobaczyć ich oceny.</div>
-    <div class="list">${C.map((c, i) => `<button class="card crit${sel === i ? ' on' : ''}" data-crit="${i}" style="padding:12px 16px"><div class="info"><div class="ttl">${i + 1}. ${esc(c.name)}</div><div class="sub">${esc(c.pub || '')} · ${c.n} wspólnych filmów · zgodność ${Math.round(c.agree * 100)}% · korelacja ${fmt(c.corr, 2)}</div></div></button>`).join('')}</div>`;
+  const order = C.map((c, i) => [c, i]).sort((a, b) => (b[0].score || 0) - (a[0].score || 0) || b[0].agree - a[0].agree);
+  if (sel == null) {
+    // polecane: nieobejrzane tytuły, uszeregowane od najwyższych ocen Twoich krytyków (ważonych dopasowaniem krytyka)
+    const recs = [];
+    for (const t of S.cat) {
+      if (!t.ctop || S.myRatings.has(t.id) || S.local.hidden[t.id] || tasteBlocked(t)) continue;
+      const vals = t.ctop.filter(([i]) => C[i]); if (!vals.length) continue;
+      const a = critAvg(t), mx = Math.max(...vals.map(v => v[1]));
+      const sc = a + .15 * Math.min(4, vals.length) + .25 * ((S.preds.get(t.id) || 7) - 7);
+      const who = vals.slice().sort((x, y) => y[1] - x[1] || (C[y[0]].score || 0) - (C[x[0]].score || 0)).slice(0, 2).map(([i, v]) => `${C[i].name} ${v}`).join(', ');
+      recs.push([sc, a, mx, t, who, vals.length]);
+    }
+    recs.sort((x, y) => y[0] - x[0]);
+    S.critRecs = recs;
+    const top = recs.slice(0, S.critLimit || 30).map(([, a, , t, who, n]) => (t._critWhy = `Krytycy: ${fmt(a)} średnio (${n}) · ${who}`, t));
+    html += `<div class="section-h">Polecają Ci <small>${recs.length}</small></div><div class="note">Filmy, których nie widziałeś, od najwyżej ocenionych przez Twoich krytyków (ich głos waży tym więcej, im bardziej krytyk jest zgodny z Tobą).</div>`
+      + (top.length ? list(top, 'crit') + (recs.length > top.length ? `<button class="btn" data-critmore style="margin-top:10px;width:100%">Pokaż więcej</button>` : '') : `<div class="note">Jeszcze zbieram ich oceny – przybędzie po kolejnych aktualizacjach.</div>`);
+  }
+  html += `<div class="section-h">Twoi krytycy – od najbardziej dopasowanego</div><div class="note">Krytycy Filmwebu, których oceny najbardziej przypominają Twoje. Stuknij, żeby zobaczyć, co polecają i jak oceniali to, co Ty.</div>
+    <div class="list">${order.map(([c, i], k) => `<button class="card crit${sel === i ? ' on' : ''}" data-crit="${i}" style="padding:12px 16px"><div class="info"><div class="ttl">${k + 1}. ${esc(c.name)}</div><div class="sub">${esc(c.pub || '')}${c.pub ? ' · ' : ''}${c.n} wspólnych · zgodność ${Math.round(c.agree * 100)}% · korelacja ${fmt(c.corr, 2)}</div></div><div class="badge">${sel === i ? '▾' : '›'}</div></button>`).join('')}</div>`;
   if (sel != null && C[sel]) {
     const c = C[sel], rated = [], recs = [];
     for (const t of S.cat) { const v = (t.ctop || []).find(x => x[0] === sel); if (!v) continue; (S.myRatings.has(t.id) ? rated : recs).push([t, v[1]]); }
     recs.sort((a, b) => b[1] - a[1] || (S.preds.get(b[0].id) || 0) - (S.preds.get(a[0].id) || 0));
     rated.sort((a, b) => Math.abs(S.myRatings.get(a[0].id).r - a[1]) - Math.abs(S.myRatings.get(b[0].id).r - b[1]));
+    html = html.replace('<div class="section-h">Twoi krytycy', `<button class="linkbtn" data-crit="-1" style="margin:4px 0 8px">‹ Wszyscy polecani</button><div class="section-h">Twoi krytycy`);
     html += `<div class="section-h">${esc(c.name)} poleca – nie widziałeś <small>${recs.length}</small></div>`
-      + (recs.length ? `<table class="mini">${recs.slice(0, 40).map(([t, v]) => `<tr data-id="${t.id}" class="row-link"><td>${esc(t.t)} <small style="color:var(--tx2)">${t.y || ''}</small></td><td>krytyk <b>${v}</b></td><td>dla Ciebie <b>${fmt(S.preds.get(t.id))}</b></td></tr>`).join('')}</table>` : `<div class="note">Jeszcze zbieram – przybędzie po kolejnych aktualizacjach.</div>`)
+      + (recs.length ? list(recs.slice(0, 40).map(([t, v]) => (t._critWhy = `${c.name}: ${v}/10`, t)), 'crit') : `<div class="note">Jeszcze zbieram – przybędzie po kolejnych aktualizacjach.</div>`)
       + `<div class="section-h">Wspólne filmy <small>${rated.length}</small></div>
       <table class="mini">${rated.map(([t, v]) => { const r = S.myRatings.get(t.id).r; return `<tr data-id="${t.id}" class="row-link"><td>${esc(t.t)}</td><td>Ty <b>${r}</b></td><td class="${Math.abs(r - v) <= 1 ? 'good' : 'bad'}">krytyk <b>${v}</b></td></tr>`; }).join('')}</table>`;
   }
@@ -1440,6 +1480,7 @@ function viewStats() {
     : `<div class="note">Aplikacja zapisała prognozy dla ${Object.keys(S.local.predlog).length.toLocaleString('pl')} tytułów. Gdy obejrzysz coś i ocenisz (na Filmwebie albo tutaj), pojawi się tu porównanie prognozy z Twoją oceną.</div>`;
   html += `<div class="note" style="margin-top:18px">Twoje reguły i to, czego model nauczył się o Twoim guście, znajdziesz w Profil → Mój gust.</div>`;
   html += settingsHTML();
+  html += srcHTML();
   v.innerHTML = html;
 }
 
@@ -1487,6 +1528,7 @@ function histHTML() {
 }
 async function openDetail(id) {
   const t = S.byId.get(id); if (!t) return;
+  { const body = $('#sheet .sheet-body'); if (!$('#sheet').hidden && body.innerHTML && body.dataset.id !== id) { (S.sheetStack = S.sheetStack || []).push({ html: body.innerHTML, y: body.scrollTop, id: body.dataset.id }); if (S.sheetStack.length > 8) S.sheetStack.shift(); } }
   if (!S.myRatings.has(id)) { S.local.opened = S.local.opened || {}; if (!S.local.opened[id]) { S.local.opened[id] = new Date().toISOString(); saveLocal(); } }
   const p = S.preds.get(id), mine = S.myRatings.get(id);
   const reasons = mine ? [] : explain(t, 4);
@@ -1510,7 +1552,7 @@ async function openDetail(id) {
   </div>
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
-  ${!mine && S._dna?.v?.prob.get(t.id) >= .2 ? (() => { const D = S._dna.v, pr = D.prob.get(t.id); return `<div class="d-sec"><h3>DNA Twoich arcydzieł</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%). Najbliżej: ${esc(D.near(t).join(', '))}.</p></div>`; })() : ''}
+  ${!mine && S._dna?.v?.prob.has(t.id) ? (() => { const D = S._dna.v, pr = D.prob.get(t.id), rk = D.risk.get(t.id); return `<div class="d-sec"><h3>Szanse według Twoich ocen</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%)<br>Ryzyko rozczarowania (6 lub niżej): <b class="${rk > .22 ? 'bad' : ''}">${Math.round(rk * 100)}%</b> (średnio ${Math.round(D.riskBase * 100)}%)${pr >= .2 ? `<br><small style="color:var(--tx2)">Najbliżej: ${esc(D.near(t).join(', '))}</small>` : ''}</p></div>`; })() : ''}
   ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
@@ -1543,7 +1585,13 @@ async function openDetail(id) {
     $('#ov').textContent = ov[t.id] || 'Brak opisu.';
   } catch (e) { $('#ov').textContent = 'Brak opisu.'; }
 }
-function closeSheet() { $('#sheet').hidden = true; }
+function closeSheet() { $('#sheet').hidden = true; S.sheetStack = []; }
+function sheetBack() {   // powrót do poprzedniego widoku arkusza (np. z tytułu do DNA, kolekcji, festiwali)
+  const st = S.sheetStack || [], prev = st.pop(); if (!prev) return false;
+  const body = $('#sheet .sheet-body'); body.innerHTML = prev.html; body.dataset.id = prev.id || ''; $('#sheet').hidden = false;
+  requestAnimationFrame(() => { body.scrollTop = prev.y; });
+  return true;
+}
 
 /* ------------------------------------------------------------------ panel filtrów */
 function openFilters() {
@@ -1600,10 +1648,16 @@ function yearOpts(sel, now, from) {
 
 /* ------------------------------------------------------------------ szybkie dopasowanie */
 function quickCandidates() {
-  // tytuły popularne (pewnie je znasz) i o największej niepewności modelu
+  // połowa: tytuły popularne (pewnie je znasz) o największej niepewności modelu;
+  // połowa (5.): tytuły „na granicy” – model nie wie, czy dałbyś 8 czy 10 (szansa na 9–10 ok. 25–60%)
   const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !(S.local.quickSkip || {})[t.id] && (t.iv || t.tv * 20 || 0) > 40000);
   const sc = t => Math.log10(1 + (t.iv || t.tv * 20)) * ((S.unc && S.unc.get(t.id)) || 1) * (1 + .15 * Math.random());
-  return pool.map(t => [sc(t), t]).sort((a, b) => b[0] - a[0]).slice(0, 10).map(x => x[1]);
+  const D = S._dna && S._dna.v, P = D ? D.prob : null;
+  const edge = P ? pool.filter(t => P.has(t.id)).map(t => [Math.log10(1 + (t.iv || t.tv * 20)) * (1 - Math.abs(P.get(t.id) - .42) * 2.2) * (1 + .15 * Math.random()), t]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 5).map(x => x[1]) : [];
+  const used = new Set(edge.map(t => t.id));
+  const unc = pool.filter(t => !used.has(t.id)).map(t => [sc(t), t]).sort((a, b) => b[0] - a[0]).slice(0, 10 - edge.length).map(x => x[1]);
+  const out = []; for (let i = 0; i < 10; i++) { if (edge[i]) out.push(edge[i]); if (unc[i]) out.push(unc[i]); }
+  return out.slice(0, 10);
 }
 function openQuick() {
   S.quick = { list: quickCandidates(), i: 0, done: 0 };
@@ -1893,9 +1947,9 @@ function setRating(id, r) {
 }
 
 document.addEventListener('click', e => {
-  const el = e.target.closest('[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-ca],[data-critmore],[data-liket],[data-likeall],[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
-  if (el.classList.contains('sheet-bg') || el.dataset.close != null) { closeSheet(); render(); return; }
+  if (el.classList.contains('sheet-bg') || el.dataset.close != null) { if (sheetBack()) return; closeSheet(); render(); return; }
   if (el.dataset.slOpen != null) { openSliders(); return; }
   if (el.dataset.slreset != null) { S.local.sl = {}; saveLocal(); openSliders(); render(); return; }
   if (el.dataset.pick) {
@@ -1906,6 +1960,10 @@ document.addEventListener('click', e => {
     return;
   }
   if (el.dataset.pickset) { const [k, v] = el.dataset.pickset.split(':'); S.pickA[k] = v; openPick(); return; }
+  if (el.dataset.ca) { cardAction(el); return; }
+  if (el.dataset.critmore != null) { S.critLimit = (S.critLimit || 30) + 30; render(); return; }
+  if (el.dataset.liket != null) { S.likeT = el.dataset.liket; S.likeAll = false; renderLike(); return; }
+  if (el.dataset.likeall != null) { S.likeAll = true; renderLike(); return; }
   if (el.dataset.avq) { const cur = (S.local.ms || {}).av; S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}, { av: cur === el.dataset.avq ? '' : el.dataset.avq }); saveLocal(); render(); return; }
   if (el.dataset.wantall != null) { S.tab = 'mine'; S.mineTab = 'want'; S.limit = 40; window.scrollTo(0, 0); render(); return; }
   if (el.dataset.dna) { openDna(el.dataset.dna); return; }
@@ -1944,7 +2002,7 @@ document.addEventListener('click', e => {
   if (el.dataset.tasteOpen != null) { openTaste(); return; }
   if (el.dataset.taste) { const [k, lv] = el.dataset.taste.split('|'); setTaste(k, lv); const y = $('#sheet .sheet-body').scrollTop; openTaste(); $('#sheet .sheet-body').scrollTop = y; return; }
   if (el.dataset.rrule) { const [k, lv] = el.dataset.rrule.split('|'), id = $('#sheet .sheet-body').dataset.id; S.local.taste = S.local.taste || {}; S.local.taste[k] = lv; for (const t of S.cat) t._rh = null; S.local.hidden[id] = 1; saveLocal(); closeSheet(); buildModel(); render(); return; }
-  if (el.dataset.crit != null) { const i = +el.dataset.crit; S.critSel = S.critSel === i ? null : i; render(); return; }
+  if (el.dataset.crit != null) { const i = +el.dataset.crit; S.critSel = i < 0 || S.critSel === i ? null : i; render(); window.scrollTo(0, 0); return; }
   if (el.dataset.bak === 'export') { exportBackup(); return; }
   if (el.dataset.bak === 'restore') { restoreYesterday(); return; }
   if (el.classList.contains('row-link') && el.dataset.id) { openDetail(el.dataset.id); return; }
@@ -1993,7 +2051,7 @@ document.addEventListener('click', e => {
   if (el.dataset.toggle) { S.f[el.dataset.toggle] = !S.f[el.dataset.toggle]; saveLocal(); openFilters(); return; }
   if (el.dataset.reset != null) { S.f = DEFAULT_F(); saveLocal(); openFilters(); return; }
   if (el.dataset.resetQuick != null) { S.f = DEFAULT_F(); saveLocal(); render(); return; }
-  if (el.dataset.id && (el.classList.contains('card') || el.classList.contains('tile') || el.classList.contains('hero'))) openDetail(el.dataset.id);
+  if (el.dataset.id && (el.classList.contains('card') || el.classList.contains('tile') || el.classList.contains('hero'))) { logSrc(el); openDetail(el.dataset.id); }
 });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -2249,14 +2307,20 @@ function notifEvents() {
     if (typ(t) === 't' && t.ns && t.ns >= cut21 && t.ns <= now && ((mine && mine.r >= 7) || want)) ev.push({ k: `ns|${t.id}|${t.ns}`, d: t.ns, id: t.id, ic: '📺', txt: `Nowy sezon: ${t.t}`, sub: mine ? `oceniłeś go na ${mine.r}` : 'z listy „Chcę zobaczyć”' });
     if (want && !mine) {
       const on = subs.filter(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]));
-      const W = S.local.wantSvc = S.local.wantSvc || {}, was = W[t.id];
-      if (was && on.some(s => !was.includes(s))) ev.push({ k: `want|${t.id}|${on.join(',')}`, d: now, id: t.id, ic: '▶︎', txt: `${t.t} – już do obejrzenia`, sub: 'na ' + on.filter(s => !was.includes(s)).map(svcName).join(', ') });
+      const W = S.local.wantSvc = S.local.wantSvc || {}, was = W[t.id], E = S.local.wantEv = S.local.wantEv || [];
+      const add = e => { if (!E.some(x => x.k === e.k)) E.push(e); };
+      if (was && on.some(s => !was.includes(s))) add({ k: `want|${t.id}|${on.join(',')}`, d: now, id: t.id, ic: '▶︎', txt: `${t.t} – już do obejrzenia`, sub: 'z Twojej listy · na ' + on.filter(s => !was.includes(s)).map(svcName).join(', ') });
+      if (was && was.some(s => !on.includes(s))) add({ k: `gone|${t.id}|${was.join(',')}|${now}`, d: now, id: t.id, ic: '⏏︎', txt: `${t.t} – zniknął z serwisu`, sub: 'z Twojej listy · nie ma już na ' + was.filter(s => !on.includes(s)).map(svcName).join(', ') + (on.length ? ` (zostaje na ${on.map(svcName).join(', ')})` : '') });
+      if (!was) { const n = newOnServices(t, 30); if (n && on.length) add({ k: `want|${t.id}|${on.join(',')}`, d: n.d, id: t.id, ic: '▶︎', txt: `${t.t} – już do obejrzenia`, sub: 'z Twojej listy · ' + n.l }); }
       W[t.id] = on;
     }
     if (!mine && !S.local.hidden[t.id] && (S.preds.get(t.id) || 0) >= 8.3 && !tasteBlocked(t)) {
       const n = newOnServices(t, 14); if (n) ev.push({ k: `new|${t.id}|${n.d}`, d: n.d, id: t.id, ic: '✦', txt: `${t.t} – ${fmt(S.preds.get(t.id))} dla Ciebie`, sub: n.l });
     }
   }
+  const cut60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  S.local.wantEv = (S.local.wantEv || []).filter(e => e.d >= cut60 && S.want.has(e.id) && !S.myRatings.has(e.id));
+  ev.push(...S.local.wantEv);
   saveLocal();
   return ev.sort((a, b) => b.d.localeCompare(a.d)).slice(0, 40);
 }
@@ -2271,7 +2335,7 @@ function openBell() {
   const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
   body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">Powiadomienia</h2>
     ${ev.length ? `<div class="list">${ev.map(e => `<button class="card notif${seen[e.k] ? '' : ' unread'}" data-id="${e.id}"><div class="nic">${e.ic}</div><div class="info"><div class="ttl">${esc(e.txt)}</div><div class="sub">${esc(e.sub)} · ${dpl(e.d)}</div></div></button>`).join('')}</div>`
-      : `<div class="note">Na razie nic nowego. Dam znać o: nowych sezonach seriali, które oceniłeś na 7+, tytułach z „Chcę zobaczyć”, które trafiły na Twoje serwisy, i nowościach z dopasowaniem 8,3+.</div>`}
+      : `<div class="note">Na razie nic nowego. Dam znać o: nowych sezonach seriali, które oceniłeś na 7+, tytułach z „Chcę zobaczyć”, które trafiły na Twoje serwisy albo z nich zniknęły, i nowościach z dopasowaniem 8,3+.</div>`}
     ${perm === 'default' && 'setAppBadge' in navigator ? `<div class="btn-row" style="margin-top:12px"><button class="btn" data-badge>Pokazuj liczbę na ikonie aplikacji</button></div>` : ''}
     <div class="note" style="margin-top:10px">Sprawdzam przy każdym otwarciu aplikacji (dane odświeżają się 3 razy dziennie).</div>`;
   ev.forEach(e => seen[e.k] = today());
@@ -2474,6 +2538,7 @@ const DENSE_NAMES = ['ocena IMDb', 'ocena Filmwebu', 'krytycy ponad widzów', 'p
   'Twoje oceny poprzednich części', 'jasność plakatu', 'nasycenie plakatu', 'ciepło plakatu', 'tempo', 'kameralność', 'słownik Twoich krytyków', 'wyróżniki Twoich arcydzieł', 'podobieństwo do Twoich 9–10'];
 function dnaLabel(f) {
   const k = f[0], v = f.slice(1);
+  if (k === 'p') return fwGenre(v) ? fwGenre(v).toLowerCase() : null;
   if (k === 'g') return (genreName(v) || '').toLowerCase() || null;
   if (k === 'h') return THEME_NAMES[v] || v;
   if (k === 'r') return REGION_NAMES[v] || v;
@@ -2486,12 +2551,12 @@ function dnaLabel(f) {
   if (k === 'y') return v + '–' + (+v + 9);
   return null;
 }
-function dnaCounts(R) { const n = new Map(); for (const s of R) for (const f of feats(s.t)) { const x = n.get(f) || [0, 0]; x[0]++; if (s.top) x[1]++; n.set(f, x); } return n; }
-function dnaLsc(t, C, base, self) {   // suma wygładzonych log-liftów cech tytułu (self → bez własnego wkładu)
+function dnaCounts(R, yk = 'top') { const n = new Map(); for (const s of R) for (const f of feats(s.t)) { const x = n.get(f) || [0, 0]; x[0]++; if (s[yk]) x[1]++; n.set(f, x); } return n; }
+function dnaLsc(t, C, base, self, yk = 'top') {   // suma wygładzonych log-liftów cech tytułu (self → bez własnego wkładu)
   let s = 0, c = 0;
   for (const f of feats(t)) {
     const x = C.get(f); if (!x) continue;
-    const nf = x[0] - (self ? 1 : 0), kf = x[1] - (self && self.top ? 1 : 0); if (nf < 2) continue;
+    const nf = x[0] - (self ? 1 : 0), kf = x[1] - (self && self[yk] ? 1 : 0); if (nf < 2) continue;
     s += Math.log((kf + base * DNA_M) / (nf + DNA_M) / base) * Math.min(1, nf / 6); c++;
   }
   return c ? s / Math.sqrt(c) : 0;
@@ -2553,12 +2618,12 @@ function dnaCompute() {
   }
   const seen = new Set(), sig = x => R.filter(s => s.top && feats(s.t).includes(x.f)).map(s => s.id).join();
   const uniq = x => { const s = x.nf + ':' + sig(x); if (seen.has(s)) return false; seen.add(s); return true; };
-  out.pos = feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.kf >= 3 && x.z > 1 && x.lift > 1.3).sort((a, b) => b.z - a.z).filter(uniq).slice(0, 10);
+  out.pos = feat.filter(x => 'gphrcy'.includes(x.f[0]) && x.kf >= 3 && x.z > 1 && x.lift > 1.3).sort((a, b) => b.z - a.z).filter(uniq).slice(0, 10);
   out.who = feat.filter(x => 'dw'.includes(x.f[0]) && x.kf >= 2 && x.z > 1 && x.lift > 1.3).sort((a, b) => b.kf - a.kf || b.z - a.z).filter(uniq).slice(0, 10);
-  out.neg = feat.filter(x => x.nf >= 8 && 'ghrcdy'.includes(x.f[0]) && x.kf <= x.nf * base * .45).sort((a, b) => a.z - b.z).slice(0, 6);
+  out.neg = feat.filter(x => x.nf >= 8 && 'gphrcdy'.includes(x.f[0]) && x.kf <= x.nf * base * .45).sort((a, b) => a.z - b.z).slice(0, 6);
 
   /* 5. synergie */
-  const P = out.pos.slice(0, 12).concat(feat.filter(x => 'ghrcy'.includes(x.f[0]) && x.nf >= 10 && x.kf >= 3 && x.lift >= 1).sort((a, b) => b.lift - a.lift).slice(0, 12));
+  const P = out.pos.slice(0, 12).concat(feat.filter(x => 'gphrcy'.includes(x.f[0]) && x.nf >= 10 && x.kf >= 3 && x.lift >= 1).sort((a, b) => b.lift - a.lift).slice(0, 12));
   const PU = [...new Map(P.map(x => [x.f, x])).values()], FS = R.map(s => new Set(feats(s.t)));
   out.syn = [];
   for (let i = 0; i < PU.length; i++) for (let j = i + 1; j < PU.length; j++) {
@@ -2608,67 +2673,131 @@ function dnaCompute() {
   const fAll = f => (C.get(f)?.[0] || 0) / R.length;
   out.fam = med.map((m, k) => {
     const mem = T.filter((s, i) => asg[i] === k).sort((a, b) => b.r - a.r || (dnaQ(b.t) || 0) - (dnaQ(a.t) || 0));
-    const cnt = {}; for (const s of mem) for (const f of feats(s.t)) if ('ghrcdy'.includes(f[0])) cnt[f] = (cnt[f] || 0) + 1;
+    const cnt = {}; for (const s of mem) for (const f of feats(s.t)) if ('gphrcdy'.includes(f[0])) cnt[f] = (cnt[f] || 0) + 1;
     const used = new Set(), lab = Object.entries(cnt).filter(([, c]) => c >= Math.max(2, mem.length * .4))
       .map(([f, c]) => [f, (c / mem.length) * Math.log((c / mem.length + .02) / (fAll(f) + .02)) * (f[0] === 'y' ? .5 : 1)]).sort((a, b) => b[1] - a[1])
-      .filter(([f]) => { const g = 'gh'.includes(f[0]) ? 'gh' : 'rc'.includes(f[0]) ? 'rc' : f[0]; if (used.has(g) && g !== 'gh') return false; used.add(g); return !!dnaLabel(f); }).slice(0, 3).map(([f]) => dnaLabel(f));
+      .filter(([f]) => { const g = 'ghp'.includes(f[0]) ? 'gh' : 'rc'.includes(f[0]) ? 'rc' : f[0]; if (used.has(g) && g !== 'gh') return false; used.add(g); return !!dnaLabel(f); }).slice(0, 3).map(([f]) => dnaLabel(f));
     const ya = avg(mem.map(s => s.t.y).filter(Boolean)), la = avg(mem.map(s => s.t.len).filter(Boolean)), hv = avg(mem.map(s => heaviness(s.t)));
     return { id: k, mem, name: lab.length ? lab.join(' · ') : 'Osobne strzały', sub: [ya ? 'średnio ' + Math.round(ya) : null, la ? Math.round(la) + ' min' : null, hv > .35 ? 'ciężkie' : hv < -.1 ? 'lżejsze' : 'pośrodku'].filter(Boolean).join(' · ') };
   }).filter(f => f.mem.length >= 2).sort((a, b) => b.mem.length - a.mem.length);
   out.solo = T.filter((s, i) => !out.fam.some(f => f.mem.includes(s)));
 
-  /* 6. model szansy na 9–10 – walidacja 5-krotna */
-  const LOWS = R.filter(s => s.r <= 6).map(s => s.t);
-  const row = (t, Cc, TOPS, LW, self) => [...dense(t), dnaLsc(t, Cc, base, self), dnaKnn(t, TOPS, LW, self ? t.id : null)];
-  const order = R.map((s, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), y = R.map(s => s.top ? 1 : 0);
-  const folds = [];
-  for (let fo = 0; fo < 5; fo++) {
-    const te = order.filter((_, i) => i % 5 === fo), ts = new Set(te), tr = R.filter((_, i) => !ts.has(i));
-    const Ct = dnaCounts(tr), bt = tr.filter(s => s.top).length / tr.length, TT = tr.filter(s => s.top).map(s => s.t), LT = tr.filter(s => s.r <= 6).map(s => s.t);
-    const rowt = (t, self) => [...dense(t), dnaLsc(t, Ct, bt, self), dnaKnn(t, TT, LT, self ? t.id : null)];
-    folds.push({ te, X: tr.map(s => rowt(s.t, s)), y: tr.map(s => s.top ? 1 : 0), Xt: te.map(i => rowt(R[i].t, null)) });
-  }
-  let best = null;
-  for (const lam of [6, 20, 60]) {   // siła regularyzacji dobierana walidacją
-    const lgs = Array(R.length).fill(0);
-    for (const F of folds) { const Mf = logitFit(F.X, F.y, lam); F.te.forEach((i, k) => { lgs[i] = Mf.lg(F.Xt[k]); }); }
-    const a = auc(lgs, y); if (!best || a > best.auc) best = { lam, auc: a, lgs };
-  }
-  out.auc = best.auc; out.lam = best.lam;
-  // kalibracja Platta: logit z walidacji → prawdziwa częstość 9–10 (model nie obiecuje więcej, niż umie)
-  let ca = 1, cb = 0;
-  for (let k = 0; k < 400; k++) { let ga = 0, gb = 0; best.lgs.forEach((l, i) => { const e = 1 / (1 + Math.exp(-(ca * l + cb))) - y[i]; ga += e * l; gb += e; }); ca -= .3 * ga / R.length; cb -= .3 * gb / R.length; }
-  const cal = l => 1 / (1 + Math.exp(-(ca * l + cb)));
-  const oof = best.lgs.map(cal);
-  const dec = oof.map((p, i) => [p, y[i]]).sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(R.length / 10));
-  out.prec = dec.reduce((s, x) => s + x[1], 0) / dec.length;
-  const TOPS = T.map(s => s.t), M0 = logitFit(R.map(s => row(s.t, C, TOPS, LOWS, s)), y, best.lam), M = { w: M0.w, p: x => cal(M0.lg(x)) };
-  out.weights = M.w.map((w, j) => [DENSE_NAMES[j] || 'cecha ' + j, w]).filter(([n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
+  /* 6. modele: szansa na 9–10 i ryzyko rozczarowania (6 lub niżej) – walidacja 5-krotna, kalibracja osobno dla filmów i seriali */
+  for (const s of R) s.low = s.r <= 6;
+  const TOPS = T.map(s => s.t);
+  const MT = binModel(R, 'top', s => s.r <= 6), ML = binModel(R, 'low', s => s.r >= 8);
+  out.auc = MT.auc; out.lam = MT.lam; out.prec = MT.prec; out.cal = MT.calInfo;
+  out.riskAuc = ML.auc; out.riskPrec = ML.prec; out.riskBase = R.filter(s => s.low).length / R.length;
+  out.weights = MT.w.map((w, j) => [DENSE_NAMES[j] || 'cecha ' + j, w]).filter(([n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 8);
+  out.riskWeights = ML.w.map((w, j) => [DENSE_NAMES[j] || 'cecha ' + j, w]).filter(([n]) => n).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6);
 
-  /* kandydaci */
-  out.prob = new Map();
+  /* 1. wspólna prognoza: zwykły model + szansa na 9–10 + ryzyko, wagi z walidacji na Twoich ocenach */
+  const p0 = basePredOOF(R), lg = p => Math.log(Math.max(.01, Math.min(.99, p)) / (1 - Math.max(.01, Math.min(.99, p))));
+  const X = R.map((s, i) => [1, p0[i], lg(MT.oof[i]), lg(ML.oof[i])]), yv = R.map(s => s.r);
+  const ols = (Xs, ys) => {   // regresja z lekką regularyzacją (bez wyvazu wolnego)
+    const d = Xs[0].length, A = Array.from({ length: d }, (_, i) => Array.from({ length: d }, (_, j) => i === j && i ? 2 : 0)), b = Array(d).fill(0);
+    Xs.forEach((x, k) => { for (let i = 0; i < d; i++) { b[i] += x[i] * ys[k]; for (let j = 0; j < d; j++) A[i][j] += x[i] * x[j]; } });
+    for (let i = 0; i < d; i++) { let p = i; for (let r = i + 1; r < d; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r; [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+      for (let r = 0; r < d; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c < d; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; } }
+    return b.map((v, i) => v / A[i][i]);
+  };
+  let e0 = 0, e1 = 0; const ord = R.map((_, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101));
+  for (let fo = 0; fo < 5; fo++) {
+    const te = ord.filter((_, i) => i % 5 === fo), ts = new Set(te), tr = R.map((_, i) => i).filter(i => !ts.has(i));
+    const W = ols(tr.map(i => X[i]), tr.map(i => yv[i]));
+    for (const i of te) { e0 += Math.abs(p0[i] - yv[i]); e1 += Math.abs(Math.max(1, Math.min(10, X[i].reduce((s, v, j) => s + v * W[j], 0))) - yv[i]); }
+  }
+  out.mae0 = e0 / R.length; out.mae1 = e1 / R.length;
+  out.blend = out.mae1 < out.mae0 - .01 ? ols(X, yv) : null;
+
+  /* kandydaci i przeliczenie prognoz */
+  out.prob = new Map(); out.risk = new Map();
+  const P0 = S.pred0 || S.preds;
+  const scorePool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && (P0.get(t.id) ?? 0) >= 6.3);
+  for (const t of scorePool) {
+    const p = MT.p(t), r = ML.p(t); out.prob.set(t.id, p); out.risk.set(t.id, r);
+    if (out.blend) { const b = out.blend, base = P0.get(t.id), v = b[0] + b[1] * base + b[2] * lg(p) + b[3] * lg(r); t._blend = Math.max(1, Math.min(10, base + Math.max(-1.2, Math.min(1.2, v - base)))); }
+    else t._blend = null;
+  }
   const NOG = new Set([10766, 10762, 10763, 10764, 10767, 10770]);   // telenowele, dla dzieci, news, reality, talk-show, film TV
-  const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7 && !(t.g || []).some(g => NOG.has(g)) && (dnaQ(t) ?? 7) >= 6.8 && (t.iv || t.tv * 20 || 0) >= 2000);
+  const pool = scorePool.filter(t => !tasteBlocked(t) && (P0.get(t.id) ?? 0) >= 7 && !(t.g || []).some(g => NOG.has(g)) && (dnaQ(t) ?? 7) >= 6.8 && (t.iv || t.tv * 20 || 0) >= 2000);
   const famOf = new Map();
   for (const t of pool) {
-    const p = M.p(row(t, C, TOPS, LOWS, null)); out.prob.set(t.id, p);
     let bf = null, bs = 0; for (const f of out.fam) { const s = f.mem.map(m => simTo(m.t, t)).sort((a, b) => b - a).slice(0, 3); const v = s.reduce((a, b) => a + b, 0) / s.length; if (v > bs) { bs = v; bf = f; } }
     famOf.set(t.id, [bf, bs]);
   }
   const why = t => {
     const [f, s] = famOf.get(t.id) || [], hits = [...out.who, ...out.pos].filter(x => feats(t).includes(x.f)).slice(0, 2).map(x => dnaLabel(x.f));
     const near = TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
-    return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
+    return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}% · ryzyko rozczarowania ${Math.round(out.risk.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
   };
-  out.cand = pool.map(t => [out.prob.get(t.id) * (1 - .25 * famPenalty(t)) + .02 * ((S.preds.get(t.id) || 7) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, t]) => (t._dnaWhy = why(t), t));
-  const usedC = new Set();
-  for (const f of out.fam) {
-    f.recs = pool.filter(t => famOf.get(t.id)?.[0] === f).map(t => [famOf.get(t.id)[1] * 6 + out.prob.get(t.id) * 4 + ((S.preds.get(t.id) || 7) - 7) * .3, t]).sort((a, b) => b[0] - a[0])
-      .map(([, t]) => t).filter(t => !usedC.has(t.id)).slice(0, 8);
-    f.recs.forEach(t => { usedC.add(t.id); t._dnaWhy = t._dnaWhy || why(t); });
-  }
+  out.cand = pool.map(t => [out.prob.get(t.id) * (1 - .25 * famPenalty(t)) - .25 * out.risk.get(t.id) + .02 * ((P0.get(t.id) || 7) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, t]) => (t._dnaWhy = why(t), t));
+  /* rodziny: każda ma własny profil cech (co w niej występuje częściej niż w Twoich ocenach) + podobieństwo do jej tytułów;
+     propozycje rozdzielane po kolei między rodziny, tak żeby każda dostała co najmniej 12 */
+  const famPool = scorePool.filter(t => !tasteBlocked(t) && (P0.get(t.id) ?? 0) >= 6.8 && !(t.g || []).some(g => NOG.has(g)) && (dnaQ(t) ?? 7) >= 6.6 && (t.iv || t.tv * 20 || 0) >= 1500);
+  const ranked = out.fam.map(f => {
+    const cnt = {}; for (const m of f.mem) for (const x of feats(m.t)) cnt[x] = (cnt[x] || 0) + 1;
+    const prof = {}; for (const [x, c] of Object.entries(cnt)) if (c >= 2 && x[0] !== 'l') prof[x] = Math.log((c / f.mem.length + .05) / ((C.get(x)?.[0] || 0) / R.length + .05));
+    f.prof = prof;
+    return famPool.map(t => {
+      const sims = f.mem.map(m => simTo(m.t, t)).sort((a, b) => b - a).slice(0, 3), aff = sims.reduce((a, b) => a + b, 0) / sims.length;
+      let ps = 0, pc = 0; for (const x of feats(t)) if (prof[x] != null) { ps += prof[x]; pc++; }
+      const pr = pc ? ps / Math.sqrt(pc + 2) : -.5;
+      return [aff * 6 + pr * 1.2 + (out.prob.get(t.id) || 0) * 3 - (out.risk.get(t.id) || 0) * 2 + ((P0.get(t.id) || 7) - 7) * .35, t, aff];
+    }).sort((a, b) => b[0] - a[0]);
+  });
+  const usedC = new Set(), ptr = out.fam.map(() => 0);
+  out.fam.forEach(f => { f.recs = []; });
+  for (let round = 0; round < 12; round++) out.fam.forEach((f, k) => {
+    const L = ranked[k]; while (ptr[k] < L.length && usedC.has(L[ptr[k]][1].id)) ptr[k]++;
+    if (ptr[k] < L.length) { const t = L[ptr[k]][1]; usedC.add(t.id); f.recs.push(t); if (!famOf.has(t.id) || famOf.get(t.id)[0] !== f) famOf.set(t.id, [f, L[ptr[k]][2]]); t._dnaWhy = why(t); }
+  });
+  out.cand.forEach(t => { t._dnaWhy = why(t); });
   out.near = t => TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 3).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
   return out;
+}
+
+/* Model binarny (np. „9–10” albo „6 lub niżej”): cechy liczbowe + wyróżniki + podobieństwo, regresja logistyczna,
+   walidacja 5-krotna, dobór regularyzacji i kalibracja Platta osobno dla filmów i seriali (3.) */
+function binModel(R, yk, negF) {
+  const y = R.map(s => s[yk] ? 1 : 0), n = R.length;
+  const mk = tr => { const Ct = dnaCounts(tr, yk), bt = Math.max(.01, tr.filter(s => s[yk]).length / tr.length), PT = tr.filter(s => s[yk]).map(s => s.t), NT = tr.filter(negF).map(s => s.t);
+    return (t, self) => [...dense(t), dnaLsc(t, Ct, bt, self, yk), dnaKnn(t, PT, NT, self ? t.id : null)]; };
+  const order = R.map((_, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), folds = [];
+  for (let fo = 0; fo < 5; fo++) {
+    const te = order.filter((_, i) => i % 5 === fo), ts = new Set(te), tr = R.filter((_, i) => !ts.has(i)), rowt = mk(tr);
+    folds.push({ te, X: tr.map(s => rowt(s.t, s)), y: tr.map(s => s[yk] ? 1 : 0), Xt: te.map(i => rowt(R[i].t, null)) });
+  }
+  let best = null;
+  for (const lam of [6, 20, 60]) {
+    const lgs = Array(n).fill(0);
+    for (const F of folds) { const Mf = logitFit(F.X, F.y, lam); F.te.forEach((i, k) => { lgs[i] = Mf.lg(F.Xt[k]); }); }
+    const a = auc(lgs, y); if (!best || a > best.auc) best = { lam, auc: a, lgs };
+  }
+  const fitCal = idx => { let ca = 1, cb = 0; for (let k = 0; k < 400; k++) { let ga = 0, gb = 0; for (const i of idx) { const e = 1 / (1 + Math.exp(-(ca * best.lgs[i] + cb))) - y[i]; ga += e * best.lgs[i]; gb += e; } ca -= .3 * ga / idx.length; cb -= .3 * gb / idx.length; } return [ca, cb]; };
+  const all = R.map((_, i) => i), calG = fitCal(all), cal = {}, calInfo = {};
+  for (const ty of ['m', 't']) {
+    const idx = all.filter(i => typ(R[i].t) === ty), np = idx.filter(i => y[i]).length;
+    cal[ty] = idx.length >= 40 && np >= 5 ? fitCal(idx) : calG;
+    calInfo[ty] = { n: idx.length, pos: np, own: cal[ty] !== calG };
+  }
+  const calP = (l, t) => { const [a, b] = cal[typ(t)] || calG; return 1 / (1 + Math.exp(-(a * l + b))); };
+  const oof = best.lgs.map((l, i) => calP(l, R[i].t));
+  const dec = oof.map((p, i) => [p, y[i]]).sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(n / 10));
+  const rowF = mk(R), M0 = logitFit(R.map(s => rowF(s.t, s)), y, best.lam);
+  return { auc: best.auc, lam: best.lam, prec: dec.reduce((s, x) => s + x[1], 0) / dec.length, w: M0.w, oof, calInfo, p: t => calP(M0.lg(rowF(t, null)), t) };
+}
+/* Prognozy zwykłego modelu dla Twoich ocen, liczone bez nich samych (5 części) – potrzebne do uczciwego łączenia modeli */
+function basePredOOF(R) {
+  const key = S.model && S._oofKey === S.model ? S._oof : null; if (key) return R.map(s => key.get(s.id) ?? S.preds.get(s.id) ?? 7);
+  const real = trainingSamples(), mu = S.mu || 7, weak = weakSamples(mu), out = new Map();
+  const ord = real.map((_, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101));
+  for (let fo = 0; fo < 5; fo++) {
+    const te = new Set(ord.filter((_, i) => i % 5 === fo)), m = train([...real.filter((_, i) => !te.has(i)), ...weak]);
+    real.forEach((s, i) => { if (!te.has(i)) return; let p = m.predict(s.t).p; const q = quality(s.t); if (q) p = Math.min(p, q + 2.6); if (S.ruleK) p = adjP(s.t, p); out.set(s.id, p); });
+  }
+  S._oof = out; S._oofKey = S.model;
+  return R.map(s => out.get(s.id) ?? S.preds.get(s.id) ?? 7);
 }
 
 function dnaBar(d) { const w = Math.min(100, Math.abs(d) / 1.2 * 100); return `<span class="dbar"><i class="${d < 0 ? 'neg' : ''}" style="width:${w}%"></i></span>`; }
@@ -2684,11 +2813,11 @@ function openDna(tab) {
   const tb = S.dnaTab;
   if (tb === 'cand') {
     h += `<div class="note">Tytuły, które według modelu wytrenowanego wyłącznie na Twoich 9–10 mają największą szansę dostać od Ciebie 9 albo 10. Model liczy osobno od zwykłej prognozy, więc to inna lista niż „Dla Ciebie”. Średnio ${pct(D.base)} Twoich ocen to 9–10 – u pierwszych na liście szansa sięga ${D.cand[0] ? pct(D.prob.get(D.cand[0].id)) : '–'}.</div>`
-      + `<div class="list">${D.cand.slice(0, 30).map(t => card(t, 'dna')).join('')}</div>`;
+      + `<button class="quick" data-quick style="margin:4px 0 12px"><i>⚡︎</i><div><b>Doprecyzuj DNA</b><span>10 pytań o tytuły, przy których model waha się między 8 a 10</span></div></button>` + list(D.cand.slice(0, 30), 'dna');
   } else if (tb === 'fam') {
     h += `<div class="note">Twoje 9–10 pogrupowane według podobieństwa (gatunek, tematy, twórcy, kraj, epoka, ton). Każda rodzina to inny „rodzaj zachwytu” – pod nią tytuły, które do niej pasują, a których nie znasz.</div>`;
     for (const f of D.fam) h += `<div class="dna-fam"><div class="section-h" style="margin-top:22px">${esc(f.name)}<small>${f.mem.length} tytułów</small></div><div class="note" style="margin:0 0 8px">${esc(f.sub)}</div>
-      <div class="f-chips wrap">${f.mem.slice(0, 10).map(ch).join('')}</div>${f.recs.length ? `<div class="d-sub">Dla tej rodziny</div>${list(f.recs.slice(0, 5), 'dna')}` : ''}</div>`;
+      <div class="f-chips wrap">${f.mem.slice(0, 10).map(ch).join('')}</div>${f.recs.length ? `<div class="d-sub">Dla tej rodziny · ${f.recs.length}</div>${list(f.recs, 'dna')}` : ''}</div>`;
     if (D.solo.length) h += `<div class="section-h" style="margin-top:22px">Osobne strzały<small>${D.solo.length}</small></div><div class="note" style="margin:0 0 8px">Zachwyty, które nie pasują do żadnej rodziny – tu model ma najmniej podpowiedzi.</div><div class="f-chips wrap">${D.solo.map(ch).join('')}</div>`;
   } else if (tb === 'feat') {
     h += `<div class="section-h">Co podnosi szansę na 9–10</div><div class="note">Cechy, które w Twoich 9–10 występują wyraźnie częściej niż w pozostałych ocenach (wygładzone, z testem istotności – pojedyncze przypadki nie liczą się).</div>
@@ -2714,13 +2843,69 @@ function openDna(tab) {
   } else {
     h += `<div class="section-h">Jak to policzono</div><div class="note">Sześć warstw: zgoda z widzami → wyróżniki cech (lift z wygładzaniem i testem istotności) → profil liczbowy (efekt Cohena) → rodziny (k-medoidy na podobieństwie tytułów) → synergie par cech → model szansy na 9–10 (regresja logistyczna na ${DENSE_NAMES.length} sygnałach, w tym podobieństwie do Twoich arcydzieł i wyróżnikach liczonych bez przecieku).</div>
       <div class="section-h">Trafność</div><div class="note">Walidacja 5-krotna na Twoich ocenach: AUC <b>${fmt(D.auc, 2)}</b> (0,5 = losowo, 1 = idealnie). W 10% tytułów, które model ocenił najwyżej, <b>${pct(D.prec)}</b> to faktycznie Twoje 9–10 – średnio jest ich ${pct(D.base)}, czyli ${fmt(D.prec / D.base, 1)}× częściej. Szanse są skalibrowane na Twoich ocenach: gdy model pokazuje 30%, to mniej więcej co trzeci taki tytuł dostawał od Ciebie 9–10.${D.auc < .62 ? ' Sygnał jest na razie słaby – więcej ocen 9–10 i 1–6 go wzmocni.' : ''}</div>
-      <div class="section-h">Najsilniejsze sygnały</div><div class="dna-num">${D.weights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} szansę na 9–10</span></div>`).join('')}</div>`;
+      <div class="section-h">Ryzyko rozczarowania</div><div class="note">Drugi model, uczony na Twoich ocenach 6 i niższych (${Math.round(D.riskBase * 100)}% ocen). Trafność AUC <b>${fmt(D.riskAuc, 2)}</b>. Tytuły z ryzykiem powyżej 22% nie trafiają do „Pewniaków”.</div>
+      <div class="section-h">Filmy i seriale osobno</div><div class="note">Szanse są kalibrowane osobno: filmy – ${D.cal.m.n} ocen, w tym ${D.cal.m.pos} na 9–10${D.cal.m.own ? '' : ' (za mało – wspólna kalibracja)'}; seriale – ${D.cal.t.n} ocen, w tym ${D.cal.t.pos} na 9–10${D.cal.t.own ? '' : ' (za mało – wspólna kalibracja)'}.</div>
+      <div class="section-h">Wspólna prognoza „dla Ciebie”</div><div class="note">Zwykła prognoza, szansa na 9–10 i ryzyko łączone w jedną ocenę z wagami dobranymi na Twoich ocenach. Średni błąd: sam model <b>±${fmt(D.mae0, 2)}</b>, po połączeniu <b>±${fmt(D.mae1, 2)}</b> – ${D.blend ? '<b>połączenie włączone</b> (zmienia prognozę najwyżej o 1,2 pkt)' : 'połączenie nie poprawia trafności, więc jest wyłączone'}.</div>
+      <div class="section-h">Najsilniejsze sygnały arcydzieła</div><div class="dna-num">${D.weights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} szansę na 9–10</span></div>`).join('')}</div>
+      <div class="section-h">Najsilniejsze sygnały rozczarowania</div><div class="dna-num">${D.riskWeights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(-w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} ryzyko oceny 6 lub niżej</span></div>`).join('')}</div>`;
   }
   body.innerHTML = h; $('#sheet').hidden = false;
 }
 function dnaShelf() {
   const ok = S._dna && S._dna.model === S.model && S._dna.n === S.myRatings.size;
-  if (!ok) { setTimeout(() => { dnaData(); const el = $('#dnaShelf'); if (el && S.tab === 'rec') el.outerHTML = dnaShelf(); }, 60); return '<div id="dnaShelf"></div>'; }
+  if (!ok) return '<div id="dnaShelf"></div>';
   const D = S._dna.v; if (!D || !D.cand.length) return '<div id="dnaShelf"></div>';
   return `<div id="dnaShelf">${shelf('Kandydaci na Twoją 10', D.cand.slice(0, 12), '<button class="linkbtn" data-dna="cand">analiza ›</button>')}</div>`;
+}
+
+/* ================================================================== 4. SZYBKIE AKCJE NA KARTACH */
+function cardAction(btn) {
+  const box = btn.closest('.cact'), id = box.dataset.cid, t = S.byId.get(id), act = btn.dataset.ca, wrap = box.closest('.cw');
+  if (!t) return;
+  const done = msg => { wrap.innerHTML = `<div class="cdone">${msg} <button class="linkbtn row-link" data-id="${t.id}">${esc(t.t)} ›</button></div>`; };
+  if (act === 'rate') { box.innerHTML = `<span class="cq">Twoja ocena:</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-ca="r${n}" class="rn">${n}</button>`).join('')}<button data-ca="back" class="rn">✕</button>`; return; }
+  if (act === 'back') { box.outerHTML = cardActs(t, ''); return; }
+  if (act[0] === 'r' && /^r\d+$/.test(act)) { const r = +act.slice(1); logSrc(box, id, true); setRating(id, r); done(`Oceniono na ${r} – model przeliczony.`); afterAction(); return; }
+  if (act === 'later') {
+    const on = !S.want.has(id); S.local.want[id] = on; if (!on) delete S.local.want[id];
+    saveLocal(); mergeRatings();
+    if (!on && box.closest('[data-src="want"]')) { done('Usunięto z listy.'); return; }
+    btn.textContent = on ? '★ Na liście' : '+ Na później'; return;
+  }
+  if (act === 'no') { box.innerHTML = `<span class="cq">Dlaczego?</span>${REASONS.filter(([k]) => k !== 'seen').map(([k, l]) => `<button data-ca="x${k}" class="rn wide">${l}</button>`).join('')}<button data-ca="back" class="rn">✕</button>`; return; }
+  if (act[0] === 'x') { S.local.hidden[id] = 1; (S.local.rejects = S.local.rejects || {})[id] = act.slice(1); saveLocal(); done('Ukryto – model uwzględni powód.'); clearTimeout(S._rbT); S._rbT = setTimeout(() => { buildModel(); afterAction(); }, 1200); }
+}
+function afterAction() { if ($('#sheet').hidden) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
+
+/* ================================================================== 8. TRAFNOŚĆ PÓŁEK – skąd wybierasz tytuły i jak je potem oceniasz */
+const SRC_NAMES = { rec: 'Wszystkie rekomendacje', dna: 'DNA arcydzieł', want: 'Chcę zobaczyć', newsvc: 'Nowe na serwisach', crit: 'Moi krytycy', like: 'Więcej takich jak', hero: 'Na dziś dla Ciebie', coll: 'Kolekcje', pick: 'Nie wiem, co obejrzeć', browse: 'Katalog' };
+function logSrc(el, id, rated) {
+  id = id || el.dataset.id; if (!id || S.myRatings.has(id) && !rated) return;
+  const src = el.classList && el.classList.contains('hero') ? 'hero' : (el.closest && el.closest('[data-src]')?.dataset.src) || (S.tab === 'browse' ? 'browse' : '');
+  if (!src) return;
+  const L = S.local.srcLog = S.local.srcLog || {};
+  if (!L[id] || rated) L[id] = [src, today(), Math.round((S.preds.get(id) || 0) * 10) / 10];
+  saveLocal();
+}
+function srcStats() {
+  const L = S.local.srcLog || {}, g = {};
+  for (const [id, [src, d, p]] of Object.entries(L)) {
+    const r = S.myRatings.get(id); if (!r || (r.date && r.date < d)) continue;
+    const x = g[src] = g[src] || { n: 0, sum: 0, top: 0, err: 0 }; x.n++; x.sum += r.r; if (r.r >= 9) x.top++; if (p) x.err += r.r - p;
+  }
+  return Object.entries(g).map(([k, x]) => ({ k, name: SRC_NAMES[k] || k, n: x.n, avg: x.sum / x.n, top: x.top / x.n, bias: x.err / x.n })).sort((a, b) => b.avg - a.avg);
+}
+function srcHTML() {
+  const st = srcStats();
+  return `<div class="section-h">Skąd biorą się Twoje najlepsze seanse</div><div class="note">Zapamiętuję, z której półki lub listy otworzyłeś tytuł, i sprawdzam, jak go potem oceniłeś. Półki z najlepszym wynikiem (min. 3 oceny) same przesuwają się wyżej na stronie głównej.</div>`
+    + (st.length ? `<table class="mini">${st.map(x => `<tr><td>${esc(x.name)}<br><small style="color:var(--tx2)">${x.n} ${x.n === 1 ? 'ocena' : 'ocen'} · 9–10: ${Math.round(x.top * 100)}%</small></td><td>średnio <b>${fmt(x.avg)}</b></td><td class="${x.bias >= 0 ? 'good' : 'bad'}">${x.bias >= 0 ? '+' : ''}${fmt(x.bias, 1)} vs prognoza</td></tr>`).join('')}</table>` : `<div class="note">Na razie brak danych – pojawią się, gdy ocenisz tytuły otwarte z półek.</div>`);
+}
+function shelfOrder(html) {   // przestawia bloki półek według średniej oceny tytułów z nich wybranych
+  const st = Object.fromEntries(srcStats().filter(x => x.n >= 3).map(x => [x.k, x.avg]));
+  if (!Object.keys(st).length) return html;
+  const parts = html.split(/(?=<div class="shelf-blk")/), head = parts.shift(), blocks = parts.map((p, i) => { const k = (p.match(/data-shelfk="([^"]*)"/) || [])[1]; const end = p.indexOf('</div></div>') + 12; return { k, html: p.slice(0, end), tail: p.slice(end), i }; });
+  const tails = blocks.map(b => b.tail).join('');
+  const mean = Object.values(st).reduce((a, b) => a + b, 0) / Object.values(st).length;
+  blocks.sort((a, b) => ((st[b.k] ?? mean) - (st[a.k] ?? mean)) || a.i - b.i);
+  return head + blocks.map(b => b.html).join('') + tails;
 }
