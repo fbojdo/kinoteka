@@ -32,6 +32,7 @@ OMDB_DAILY = int(os.environ.get("OMDB_DAILY", "950"))
 FW_RATING_DAILY = int(os.environ.get("FW_RATING_DAILY", "4000"))
 FW_SEARCH_DAILY = int(os.environ.get("FW_SEARCH_DAILY", "700"))
 FW_DESC_DAILY = int(os.environ.get("FW_DESC_DAILY", "1500"))
+FW_PREV_DAILY = int(os.environ.get("FW_PREV_DAILY", "2500"))
 POSTER_DAILY = int(os.environ.get("POSTER_DAILY", "4000"))
 TMDB_REFRESH_DAYS = 7
 NOW = int(time.time())
@@ -818,6 +819,32 @@ def main():
                 fwd[f] = (syn or "").strip()
     log("Filmweb opisy: pobrano", min(len(dtodo), FW_DESC_DAILY), "brakujących przed:", len(dtodo))
 
+    # 6a2. Polskie gatunki z Filmwebu (dokładniejsze niż TMDB: dramat sądowy, szpiegowski, psychologiczny…)
+    fwp = st.setdefault("fwprev", {}); fwgn = st.setdefault("fwgenres", {})
+    rated_keys = {r.get("id") for r in me.get("ratings", []) if r.get("id")} | {w.get("id") for w in me.get("want", []) if w.get("id")}
+    gtodo = [k for k in fw_ids if k in titles and str(fw_ids[k]) not in fwp]
+    gtodo.sort(key=lambda k: (k not in rated_keys, -(titles[k].get("pop") or 0)))
+    def get_prev(k):
+        r = fw_get(f"/film/{fw_ids[k]}/preview")
+        if r is None:
+            return fw_ids[k], None
+        gs = []
+        for g in r.get("genres") or []:
+            gid = g.get("id")
+            if isinstance(gid, int):
+                gs.append(gid)
+                nm = (g.get("name") or {}).get("text")
+                if nm: fwgn[str(gid)] = nm
+        return fw_ids[k], gs
+    done_g = 0
+    for i in range(0, min(len(gtodo), FW_PREV_DAILY), 100):
+        if time_left() < 24:
+            break
+        for f, gs in pmap(get_prev, gtodo[i:i + 100], 4):
+            if gs is not None:
+                fwp[str(f)] = gs; done_g += 1
+    log("Filmweb gatunki: pobrano", done_g, "brakujących przed:", len(gtodo), "łącznie", len(fwp))
+
     # 6b. Krytycy Filmwebu – 10 najbliższych Twoim ocenom + ich głosy
     crit_top, crit_per = [], {}
     if time_left() > 20:
@@ -827,7 +854,7 @@ def main():
             my_f = {r["fw"]: r["r"] for r in me["ratings"] if not r.get("tv") and r.get("r")}
             cand = sorted((k for k in fw_ids if k.startswith("m") and k in titles),
                           key=lambda k: -(imdb.get(titles[k].get("imdb") or "", (0, 0))[1] or titles[k].get("tv", 0)))
-            crit_top, crit_per = critics.run(fw_get, pmap, time_left, log, st, my_f, [fw_ids[k] for k in cand])
+            crit_top, crit_per = critics.run(fw_get, pmap, time_left, log, st, my_f, [fw_ids[k] for k in cand], max_calls=4000)
             STATUS["critics"] = {"top": len(crit_top), "films": len(crit_per)}
         except Exception as e:
             log("Krytycy: błąd", e)
@@ -870,6 +897,8 @@ def main():
         if w.get("wl"): o["awl"] = w["wl"]
         if im and om.get(im, {}).get("awt"): o["awt"] = om[im]["awt"]
         if k in svc_new: o["pa"] = svc_new[k]
+        fgs = st.get("fwprev", {}).get(str(f)) if f else None
+        if fgs: o["fg"] = fgs
         if t.get("p") and t["p"] in st.get("poster", {}): o["pc"] = st["poster"][t["p"]]
         for prov in svc_found.get(k, ()):   # serwis potwierdzony przez wyszukiwanie po serwisie
             o.setdefault("pv", {})[prov] = "s"
@@ -890,6 +919,7 @@ def main():
         "updated": time.strftime("%Y-%m-%d %H:%M", time.gmtime()) + " UTC",
         "genres": GENRES, "keywords": {k: v for k, v in KEYWORDS.items() if k in used_kw},
         "providers": {k: v for k, v in PROVIDERS.items()}, "count": len(catalog),
+        "fwgenres": st.get("fwgenres", {}),
         "sources": {"omdb": bool(OMDB_KEY)},
     }
     os.makedirs(os.path.join(DATA, "ov"), exist_ok=True)
