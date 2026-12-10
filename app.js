@@ -51,10 +51,8 @@ function saveLocal() {
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (x, d = 1) => x == null ? '–' : Number(x).toFixed(d).replace('.', ',');
-/* Prognoza jako pełna ocena 1–10 (tak jak oceniasz). Progi zaokrąglania dobrane na Twoich ocenach – S.rTh[k] = granica między k a k+1. */
-const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;
-const pRound = p => { if (p == null) return null; const T = S.rTh; let k = Math.max(1, Math.min(10, Math.floor(p))); if (T) { while (k < 10 && p >= T[k]) k++; while (k > 1 && p < T[k - 1]) k--; } else k = Math.max(1, Math.min(10, Math.round(p))); return k; };
-const pfmt = p => p == null ? '–' : String(pRound(p));
+/* Oceniasz w pełnych punktach: prognoza 8,3 przy Twojej 8 to trafienie (zaokrąglenie). */
+const pRound = p => p == null ? null : Math.max(1, Math.min(10, Math.round(p)));
 const kfmt = n => n >= 1e6 ? fmt(n / 1e6) + ' mln' : n >= 1e3 ? Math.round(n / 1e3) + ' tys.' : String(n);
 const genreName = id => (S.meta.genres || {})[id] || '';
 const provInfo = id => (S.meta.providers || {})[id];
@@ -540,33 +538,9 @@ function dnaRefresh() {
   let D; try { D = dnaData(); } catch (e) { console.warn('DNA', e); return; }
   if (!D) return;
   S.risk = D.risk;
-  const th0 = String(S.rTh); try { learnRounding(); } catch (e) { console.warn('rnd', e); }
   if (D.blend) { for (const id of D.prob.keys()) { const t = S.byId.get(id); if (t && t._blend != null) S.preds.set(id, t._blend); } S.blendOn = true; }
   const el = $('#dnaShelf'); if (el) el.outerHTML = dnaShelf();
-  if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && (D.blend || th0 !== String(S.rTh))) { const y = window.scrollY; render(); window.scrollTo(0, y); }
-}
-
-/* Zaokrąglanie: dla każdej granicy k|k+1 szukam progu, który najczęściej trafia w Twoją pełną ocenę
-   (prognozy liczone bez danego tytułu). Mało danych → próg ściągany do k+0,5. */
-function learnRounding() {
-  const R = trainingSamples().filter(s => s.r >= 1 && s.r <= 10 && Number.isInteger(s.r)); if (R.length < 40) { S.rTh = null; return; }
-  const P = basePredOOF(R), T = [];
-  for (let k = 1; k < 10; k++) {
-    const xs = R.map((s, i) => [P[i], s.r]).filter(([p, r]) => (r === k || r === k + 1) && p > k - 1 && p < k + 2);
-    let best = k + .5, bh = -1;
-    for (let c = k + .2; c <= k + .801; c += .05) { const h = xs.reduce((a, [p, r]) => a + ((p >= c) === (r === k + 1) ? 1 : 0), 0) - Math.abs(c - k - .5) * .5; if (h > bh) { bh = h; best = c; } }
-    const w = Math.min(1, xs.length / 40); T[k] = k + .5 + (best - k - .5) * w;
-  }
-  const hit = th => R.filter((s, i) => { S.rTh = th; return pRound(P[i]) === s.r; }).length / R.length;
-  const h0 = hit(null), h1 = hit(T);
-  S.rTh = h1 >= h0 ? T : null; S.rHit = Math.max(h0, h1); S.rHit0 = h0;
-}
-/* przy prognozie blisko granicy: „może też 9” */
-function roundHint(p) {
-  if (p == null) return ''; const k = pRound(p), T = S.rTh, up = T ? T[k] : k + .5, dn = T ? T[k - 1] : k - .5;
-  if (k < 10 && up - p < .15) return `<small>może ${k + 1}</small>`;
-  if (k > 1 && p - dn < .15) return `<small>może ${k - 1}</small>`;
-  return '';
+  if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && D.blend) { const y = window.scrollY; render(); window.scrollTo(0, y); }
 }
 
 /* Dziennik przewidywań – żeby sprawdzić model na tym, co obejrzysz w przyszłości. */
@@ -631,11 +605,13 @@ function evaluate() {
 }
 function metrics(pairs) {
   const n = pairs.length; if (!n) return null;
-  const mae = pairs.reduce((a, [p, r]) => a + Math.abs(p - r), 0) / n;
-  const within1 = pairs.filter(([p, r]) => Math.abs(p - r) <= 1).length / n;
+  // błąd liczony w pełnych punktach: prognoza w granicy ±0,5 od Twojej oceny = trafienie
+  const mae = pairs.reduce((a, [p, r]) => a + Math.max(0, Math.abs(p - r) - .5), 0) / n;
+  const within1 = pairs.filter(([p, r]) => Math.abs(pRound(p) - r) <= 1).length / n;
+  const exact = pairs.filter(([p, r]) => pRound(p) === r).length / n;
   const top = pairs.filter(([p]) => p >= 7.5), hit = top.filter(([, r]) => r >= 7).length;
   const ps = pairs.map(x => x[0]), rs = pairs.map(x => x[1]);
-  return { n, mae, within1, topN: top.length, hit: top.length ? hit / top.length : null, corr: pearson(ps, rs) };
+  return { n, mae, within1, exact, topN: top.length, hit: top.length ? hit / top.length : null, corr: pearson(ps, rs) };
 }
 function pearson(a, b) {
   const n = a.length, ma = a.reduce((s, x) => s + x, 0) / n, mb = b.reduce((s, x) => s + x, 0) / n;
@@ -1178,7 +1154,7 @@ function card(t, mode) {
   const avb = mode === 'want' ? availBadge(t) : '';
   const why = mode === 'crit' ? t._critWhy : mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
-    : p != null ? `<div class="pred"><b>${pfmt(p)}</b><span>dla Ciebie</span></div>` : '';
+    : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span></div>` : '';
   return `<button class="card" data-id="${t.id}">
     <div class="poster" ${poster}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">${esc(meta)}</div>
@@ -1200,7 +1176,7 @@ function list(items, mode, src) {
 function tile(t) {
   const p = S.preds.get(t.id), mine = S.myRatings.get(t.id);
   return `<button class="tile" data-id="${t.id}"><div class="poster" ${t.p ? `style="background-image:url('${IMG}w342${t.p}')"` : ''}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
-    <div class="t1">${esc(t.t)}</div><div class="t2">${mine ? `Twoja ocena <b>${mine.r}</b>` : p != null ? `<b>${pfmt(p)}</b> · ${t.y || ''}` : t.y || ''}</div></button>`;
+    <div class="t1">${esc(t.t)}</div><div class="t2">${mine ? `Twoja ocena <b>${mine.r}</b>` : p != null ? `<b>${fmt(p)}</b> · ${t.y || ''}` : t.y || ''}</div></button>`;
 }
 /* Nowości z ostatniego miesiąca na Twoich serwisach (Netflix, HBO Max, Apple TV+ albo te zaznaczone w filtrach) */
 function myServices() {
@@ -1247,7 +1223,7 @@ function hero(t) {
   return `<button class="hero" data-id="${t.id}" ${bg ? `style="background-image:url('${bg}')"` : ''}>
     <div class="h-top"><div class="eyebrow">Na dziś dla Ciebie</div><h2>${esc(t.t)}</h2></div>
     <div class="h-bot">${why ? `<div class="why">${esc(why)}</div>` : ''}
-      <div class="h-meta"><span class="match"><b>${pfmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc(meta)}</span></div></div></button>`;
+      <div class="h-meta"><span class="match"><b>${fmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc(meta)}</span></div></div></button>`;
 }
 function viewRec() {
   const v = $('#view');
@@ -1453,7 +1429,7 @@ function surpHTML() {
   const c = k => rows.filter(x => x.v === k).length;
   return `<div class="section-h">Zaskoczenia po seansie</div>
     <div class="note">Lepiej niż myślałeś: <b>${c(1)}</b> · gorzej: <b>${c(-1)}</b> · bez niespodzianek: <b>${c(0)}</b>.${sure.length ? ` Przy zaskoczeniach aplikacja przewidziała kierunek (wyżej/niżej niż ocena widzów) w <b>${pct(hit / sure.length)}</b> przypadków.` : ''} Zaskoczenia mają w nauce większą wagę – pokazują to, czego nie widać po gatunku i obsadzie.</div>
-    <table class="mini">${rows.slice(-10).reverse().map(x => `<tr><td>${esc(x.t.t)}</td><td>${lab[x.v]}</td><td>${x.p != null ? 'prognoza ' + pfmt(x.p) : ''}</td><td>Ty ${x.r}</td></tr>`).join('')}</table>`;
+    <table class="mini">${rows.slice(-10).reverse().map(x => `<tr><td>${esc(x.t.t)}</td><td>${lab[x.v]}</td><td>${x.p != null ? 'prognoza ' + fmt(x.p) : ''}</td><td>Ty ${x.r}</td></tr>`).join('')}</table>`;
 }
 function curveHTML(C) {
   const W = 340, H = 170, pl = 30, pr = 10, pt = 14, pb = 30;
@@ -1477,9 +1453,9 @@ function viewStats() {
   const gain = 1 - ev.cv.mae / ev.baseCrowd.mae;
   let html = `<div class="section-h">Jak dobrze model Cię zna</div>
   <div class="stat-grid">
-    <div class="stat"><b>±${fmt(ev.cv.mae, 2)}</b><span>średni błąd przewidywania (skala 1–10)</span></div>
+    <div class="stat"><b>±${fmt(ev.cv.mae, 2)}</b><span>średni błąd w pełnych punktach (8,3 przy Twojej 8 = 0)</span></div>
     <div class="stat"><b>${pct(ev.cv.within1)}</b><span>przewidywań trafionych z dokładnością do 1 pkt</span></div>
-    ${S.rHit ? `<div class="stat"><b>${Math.round(S.rHit * 100)}%</b><span>prognoz w pełnych punktach trafionych dokładnie${S.rTh && S.rHit > S.rHit0 + .005 ? ` (zwykłe zaokrąglanie: ${Math.round(S.rHit0 * 100)}%)` : ''}</span></div>` : ''}
+    <div class="stat"><b>${pct(ev.cv.exact)}</b><span>trafionych dokładnie (np. prognoza 8,3 i Twoje 8)</span></div>
     <div class="stat"><b>${pct(ev.cv.hit)}</b><span>tytułów z prognozą ≥ 7,5, które oceniłeś na 7+</span></div>
     <div class="stat"><b>${fmt(ev.cv.corr, 2)}</b><span>korelacja prognoz z Twoimi ocenami</span></div>
   </div>
@@ -1499,13 +1475,13 @@ function viewStats() {
   if (ev.time) {
     html += `<div class="section-h">Test w czasie</div>
     <div class="note">Model uczony tylko na ocenach sprzed ${ev.timeFrom} przewidział ${ev.time.n} najnowszych: średni błąd <b>±${fmt(ev.time.mae, 2)}</b>, ${pct(ev.time.within1)} w granicy 1 pkt.</div>
-    <table class="mini">${ev.timePairs.slice(-10).reverse().map(([p, r, s]) => `<tr><td>${esc(s.t.t)}</td><td>prognoza ${pfmt(p)}</td><td class="${Math.abs(pRound(p) - r) <= 1 ? 'good' : 'bad'}">Ty ${r}</td></tr>`).join('')}</table>`;
+    <table class="mini">${ev.timePairs.slice(-10).reverse().map(([p, r, s]) => `<tr><td>${esc(s.t.t)}</td><td>prognoza ${fmt(p)}</td><td class="${pRound(p) === r ? 'good' : Math.abs(pRound(p) - r) <= 1 ? '' : 'bad'}">Ty ${r}</td></tr>`).join('')}</table>`;
   }
   if (ev.curve && ev.curve.length >= 2) html += curveHTML(ev.curve);
   html += surpHTML();
   html += `<div class="section-h">Na żywo</div>`;
   html += ev.live ? `<div class="note">Przewidywania zapisane, zanim oceniłeś tytuł (${ev.live.n}): średni błąd <b>±${fmt(ev.live.mae, 2)}</b>.</div>
-    <table class="mini">${ev.livePairs.slice(-15).reverse().map(([p, r, s]) => `<tr><td>${esc(s.t?.t)}</td><td>prognoza ${pfmt(p)}</td><td class="${Math.abs(pRound(p) - r) <= 1 ? 'good' : 'bad'}">Ty ${r}</td></tr>`).join('')}</table>`
+    <table class="mini">${ev.livePairs.slice(-15).reverse().map(([p, r, s]) => `<tr><td>${esc(s.t?.t)}</td><td>prognoza ${fmt(p)}</td><td class="${pRound(p) === r ? 'good' : Math.abs(pRound(p) - r) <= 1 ? '' : 'bad'}">Ty ${r}</td></tr>`).join('')}</table>`
     : `<div class="note">Aplikacja zapisała prognozy dla ${Object.keys(S.local.predlog).length.toLocaleString('pl')} tytułów. Gdy obejrzysz coś i ocenisz (na Filmwebie albo tutaj), pojawi się tu porównanie prognozy z Twoją oceną.</div>`;
   html += `<div class="note" style="margin-top:18px">Twoje reguły i to, czego model nauczył się o Twoim guście, znajdziesz w Profil → Mój gust.</div>`;
   html += settingsHTML();
@@ -1572,7 +1548,7 @@ async function openDetail(id) {
     <div class="d-meta">${[t.id[0] === 't' ? 'Serial' + (t.seasons ? `, ${t.seasons} sez.` : '') : 'Film', t.y, t.len ? t.len + ' min' : null].filter(Boolean).join(' · ')}<br>
     ${(t.g || []).map(genreName).filter(Boolean).join(', ')}<br>${(t.c || []).map(c => COUNTRY[c] || c).join(', ')}<br>${heaviness(t) < -.15 ? '☀︎ lekki' : heaviness(t) > .25 ? '◐ poważny' : '◑ wyważony'}${feats(t).filter(f => f[0] === 'h').slice(0, 3).map(f => ' · ' + THEME_NAMES[f.slice(1)]).join('')}</div></div></div>
   <div class="d-scores">
-    ${mine ? `<div class="d-sc me"><span>Twoja ocena</span><b>${mine.r}</b></div>` : p != null ? `<div class="d-sc me"><span>Dla Ciebie</span><b>${pfmt(p)}</b>${roundHint(p)}</div>` : ''}
+    ${mine ? `<div class="d-sc me"><span>Twoja ocena</span><b>${mine.r}</b></div>` : p != null ? `<div class="d-sc me"><span>Dla Ciebie</span><b>${fmt(p)}</b></div>` : ''}
     ${t.fr ? `<div class="d-sc"><span>Filmweb</span><b>${fmt(t.fr)}</b><small>${kfmt(t.fn || 0)}</small></div>` : ''}
     ${t.ir ? `<div class="d-sc"><span>IMDb</span><b>${fmt(t.ir)}</b><small>${kfmt(t.iv || 0)}</small></div>` : ''}
     ${t.rt != null ? `<div class="d-sc"><span>Rotten T.</span><b>${t.rt}%</b></div>` : ''}
@@ -2162,7 +2138,7 @@ function openPick(step) {
       <div class="eyebrow">Wybór na dziś · ${(S.pickI || 0) + 1} z ${S.pickList.length}</div>
       <button class="hero" data-id="${t.id}" style="margin-top:8px;${t.bd || t.p ? `background-image:url('${IMG}w780${t.bd || t.p}')` : ''}">
         <div class="h-top"><h2>${esc(t.t)}</h2></div>
-        <div class="h-bot"><div class="h-meta"><span class="match"><b>${pfmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc([typ(t) === 't' ? 'Serial' : 'Film', t.y, t.len ? t.len + ' min' : ''].filter(Boolean).join(' · '))}</span></div></div></button>
+        <div class="h-bot"><div class="h-meta"><span class="match"><b>${fmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc([typ(t) === 't' ? 'Serial' : 'Film', t.y, t.len ? t.len + ' min' : ''].filter(Boolean).join(' · '))}</span></div></div></button>
       ${why.length ? `<ul class="reasons" style="margin-top:12px">${why.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
       <div class="note">${pv.length ? 'Obejrzysz na: ' + esc(pv.join(', ')) : 'Brak w abonamentach – sprawdź wypożyczenie w karcie filmu.'}</div>
       <div class="btn-row"><button class="btn gold" data-id="${t.id}">Biorę – pokaż szczegóły</button></div>
@@ -2237,7 +2213,7 @@ function retroHTML(t) {
   const seen = all.filter(x => S.myRatings.has(x.id)), unseen = all.filter(x => !S.myRatings.has(x.id)).sort((a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0));
   const avg = seen.length ? seen.reduce((a, x) => a + S.myRatings.get(x.id).r, 0) / seen.length : null;
   return `<div class="d-sec"><h3>Więcej od: ${esc(d)}</h3><p style="color:var(--tx2);margin:0 0 6px">Widziałeś ${seen.length + (S.myRatings.has(t.id) ? 1 : 0)} z ${all.length + 1} tytułów w katalogu${avg ? ` · Twoja średnia ${fmt(avg)}` : ''}</p>
-    <table class="mini">${[...unseen.slice(0, 6).map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''}</small></td><td>dla Ciebie <b>${pfmt(S.preds.get(x.id))}</b></td></tr>`),
+    <table class="mini">${[...unseen.slice(0, 6).map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''}</small></td><td>dla Ciebie <b>${fmt(S.preds.get(x.id))}</b></td></tr>`),
       ...seen.sort((a, b) => S.myRatings.get(b.id).r - S.myRatings.get(a.id).r).slice(0, 4).map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''}</small></td><td>Ty <b>${S.myRatings.get(x.id).r}</b></td></tr>`)].join('')}</table></div>`;
 }
 function retroShelf(items) {
@@ -2344,7 +2320,7 @@ function notifEvents() {
       W[t.id] = on;
     }
     if (!mine && !S.local.hidden[t.id] && (S.preds.get(t.id) || 0) >= 8.3 && !tasteBlocked(t)) {
-      const n = newOnServices(t, 14); if (n) ev.push({ k: `new|${t.id}|${n.d}`, d: n.d, id: t.id, ic: '✦', txt: `${t.t} – ${pfmt(S.preds.get(t.id))} dla Ciebie`, sub: n.l });
+      const n = newOnServices(t, 14); if (n) ev.push({ k: `new|${t.id}|${n.d}`, d: n.d, id: t.id, ic: '✦', txt: `${t.t} – ${fmt(S.preds.get(t.id))} dla Ciebie`, sub: n.l });
     }
   }
   const cut60 = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
