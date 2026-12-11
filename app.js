@@ -444,9 +444,25 @@ function trainingSamples(beforeDate) {
     const t = S.byId.get(id);
     const sp = (S.local.surp || {})[id];   // zaskoczenie po seansie: tytuł mówi o guście więcej, niż widać po etykietach
     const as = (S.local.aspects || {})[id], ag = as && as.length ? new Set(as.flatMap(a => ASPECTS[a]?.[1] || [])) : null;
-    if (t && (!beforeDate || (r.date || '') < beforeDate)) out.push({ t, r: r.r + (adj[id] || 0), r0: r.r, date: r.date, id, ag, w: recencyW(r.date) * (sp ? 1.4 : sp === 0 ? 1.05 : 1) * (ag ? 1.15 : 1) });
+    if (t && (!beforeDate || (r.date || '') < beforeDate)) out.push({ t, r: r.r + (adj[id] || 0), r0: r.r, date: r.date, id, ag, w: recencyW(r.date) * (sp ? 1.4 : sp === 0 ? 1.05 : 1) * (ag ? 1.15 : 1) * (S.bulkW && bulkDates().has(r.date) ? S.bulkW : 1) * (S.ipw ? ipwW(t) : 1) });
   }
   return S.normEra ? eraNormalize(out) : out;
+}
+/* 6. oceny wpisane hurtem (≥ 12 tego samego dnia, np. import) – data to nie dzień seansu, więc ważą mniej */
+function bulkDates() {
+  if (S._bulk && S._bulkN === S.myRatings.size) return S._bulk;
+  const c = {}; for (const r of S.myRatings.values()) if (r.date) c[r.date] = (c[r.date] || 0) + 1;
+  S._bulkN = S.myRatings.size; return S._bulk = new Set(Object.keys(c).filter(d => c[d] >= 12));
+}
+/* 7. korekta „oglądam to, co popularne”: oceny z rzadziej oglądanych przedziałów popularności ważą więcej */
+function ipwW(t) {
+  if (!S._ipw || S._ipwN !== S.myRatings.size) {
+    const bin = x => Math.max(0, Math.min(12, Math.floor(Math.log10(1 + (x.iv || x.tv * 20 || 0)) * 2))), cat = Array(13).fill(1), mine = Array(13).fill(1);
+    for (const x of S.cat) cat[bin(x)]++; for (const id of S.myRatings.keys()) { const x = S.byId.get(id); if (x) mine[bin(x)]++; }
+    const cn = cat.reduce((a, b) => a + b), mn = mine.reduce((a, b) => a + b);
+    S._ipw = { bin, w: cat.map((c, i) => Math.max(.6, Math.min(1.8, Math.sqrt((c / cn) / (mine[i] / mn))))) }; S._ipwN = S.myRatings.size;
+  }
+  return S._ipw.w[S._ipw.bin(t)];
 }
 /** Słabe sygnały: „Chcę zobaczyć" (+) i „Nie dla mnie" (−) */
 function weakSamples(mu) {
@@ -458,12 +474,22 @@ function weakSamples(mu) {
     const why = (S.local.rejects || {})[id];
     out.push({ t, r: mu - 2.2, w: why ? RW[why] ?? .45 : .45, id, real: false });
   }
+  // 9. ciche sygnały: wielokrotnie pokazany i pomijany (−), otwierany, ale bez decyzji (+) – bardzo małe wagi
+  const imp = S.local.imp || {}, op = S.local.opened || {}, on = S.local.openN || {};
+  for (const [id, [days]] of Object.entries(imp)) {
+    if (days < 6 || op[id] || S.want.has(id) || S.myRatings.has(id) || S.local.hidden[id]) continue;
+    const t = S.byId.get(id); if (t) out.push({ t, r: mu - .6, w: Math.min(.1, .015 * days), id, real: false });
+  }
+  for (const id of Object.keys(op)) {
+    if (S.want.has(id) || S.myRatings.has(id) || S.local.hidden[id]) continue;
+    const t = S.byId.get(id); if (t) out.push({ t, r: mu + .3, w: (on[id] || 1) >= 3 ? .1 : .05, id, real: false });
+  }
   return out;
 }
 
 /* Autostrojenie: wybiera siłę wygładzania gustu i regularyzację pod Twoje dane (3-krotna CV) */
 function autotune(real) {
-  const key = 'v3:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
+  const key = 'v4:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
   const cached = S.local.tune;
   if (cached && cached.key === key) return cached;
   if (real.length < 40) return { key, scale: 1, ridge: 4 };
@@ -488,7 +514,24 @@ function autotune(real) {
   best.norm = errs[true] < errs[false] - .005; S.normEra = best.norm;
   const smp = trainingSamples(); best.gb = 0; let be = errs[best.norm];
   for (const g of [.5, 1]) { const e = cv(smp, g); if (e < be - .005) { be = e; best.gb = g; } }
-  best.mae2 = be; S.normEra = prevNorm;
+  best.mae2 = be;
+  // 6./7. oceny hurtowe i korekta popularności – zostają tylko, jeśli poprawiają trafność
+  const pb = S.bulkW, pi = S.ipw; GB = best.gb;
+  best.bulkW = 0; best.ipw = false;
+  if (bulkDates().size) { S.bulkW = .6; const e = cv(trainingSamples(), best.gb); if (e < be - .004) { be = e; best.bulkW = .6; } S.bulkW = best.bulkW; }
+  S.ipw = true; { const e = cv(trainingSamples(), best.gb); if (e < be - .004) { be = e; best.ipw = true; } } S.ipw = best.ipw;
+  // 8. osobny model seriali: ile go domieszać do wspólnego (walidacja na Twoich serialach)
+  best.tvA = 0; const smp2 = trainingSamples(), tvs = smp2.filter(s => typ(s.t) === 't');
+  if (tvs.length >= 40) {
+    const err = [0, 0, 0, 0], A = [0, .25, .5, .75];
+    for (let k = 0; k < 3; k++) {
+      const te = new Set(tvs.filter((_, i) => i % 3 === k)), mS = train(smp2.filter(s => !te.has(s)), { lambda: lam, ridge: best.ridge, gb: best.gb }), mT = train(tvs.filter(s => !te.has(s)), { lambda: lam, ridge: best.ridge, gb: 0 });
+      for (const s of te) { const a = mS.predict(s.t).p, b = mT.predict(s.t).p; A.forEach((x, j) => err[j] += Math.abs((1 - x) * a + x * b - (s.r0 ?? s.r))); }
+    }
+    const j = err.indexOf(Math.min(...err)); if (err[j] < err[0] - .005 * tvs.length) best.tvA = A[j];
+    best.tvGain = 1 - err[j] / err[0];
+  }
+  best.mae3 = be; S.normEra = prevNorm; S.bulkW = pb; S.ipw = pi;
   S.local.tune = best; saveLocal();
   return best;
 }
@@ -497,9 +540,10 @@ function buildModel() {
   computeNorms();
   HALF = (S.local.tune && S.local.tune.half) || 4;
   S.normEra = !!(S.local.tune && S.local.tune.norm); GB = (S.local.tune && S.local.tune.gb) || 0;
+  S.bulkW = (S.local.tune && S.local.tune.bulkW) || 0; S.ipw = !!(S.local.tune && S.local.tune.ipw);
   S._cv = null; S._colFirst = null; for (const t of S.cat) t._d = null;
   let real = trainingSamples();
-  S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null;
+  S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null; S._uncQ = null; S.rank = null; S.ord = null;
   if (real.length < 15) { S.model = null; return; }
   const mu = real.reduce((a, s) => a + s.r, 0) / real.length;
   const tune = autotune(real);
@@ -507,14 +551,18 @@ function buildModel() {
   RIDGE = tune.ridge;
   S.tune = tune;
   GB = tune.gb || 0;
-  if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra) { HALF = tune.half || HALF; S.normEra = !!tune.norm; real = trainingSamples(); }
+  if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra || (tune.bulkW || 0) !== S.bulkW || !!tune.ipw !== S.ipw) { HALF = tune.half || HALF; S.normEra = !!tune.norm; S.bulkW = tune.bulkW || 0; S.ipw = !!tune.ipw; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
   const m = train(samples);
   S.model = m; S.mu = mu;
   const idx = new Map(samples.map((s, i) => [s.id, i]));
+  let mT = null, idxT = null; S.tvA = tune.tvA || 0;
+  if (S.tvA) { const ts = samples.filter(s => typ(s.t) === 't'); mT = train(ts, { gb: 0 }); idxT = new Map(ts.map((s, i) => [s.id, i])); }
   for (const t of S.cat) {
     t._rh = null;
     let { p, gsr, unc } = m.predict(t, idx.get(t.id));
+    if (mT && typ(t) === 't') p = (1 - S.tvA) * p + S.tvA * mT.predict(t, idxT.get(t.id)).p;
+    { const v = t.iv || t.tv * 20 || 0; if (v < 10000) unc *= 1 + .15 * (4 - Math.log10(1 + v)); }   // 7. nisza: mniej pewna prognoza
     const q = quality(t); if (q) p = Math.min(p, q + 2.6);   // bez skrajnych wystrzałów ponad ocenę widzów
     S.preds.set(t.id, p); S.reasons.set(t.id, gsr); S.unc.set(t.id, unc);
   }
@@ -539,8 +587,136 @@ function dnaRefresh() {
   if (!D) return;
   S.risk = D.risk;
   if (D.blend) { for (const id of D.prob.keys()) { const t = S.byId.get(id); if (t && t._blend != null) S.preds.set(id, t._blend); } S.blendOn = true; }
+  if (S._refined !== S.model) { S._refined = S.model; try { refineModel(D); } catch (e) { console.warn('refine', e); } }
   const el = $('#dnaShelf'); if (el) el.outerHTML = dnaShelf();
-  if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && D.blend) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+  if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && (D.blend || S.rank)) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+}
+
+/* ============ Warstwa 2: eksperci od rodzin (10), model porządkowy (1), uczenie rankingu (4), pewność (5)
+   Wszystko uczone na prognozach liczonych bez danego tytułu (OOF), każda warstwa zostaje tylko, gdy poprawia wynik. */
+function refineModel(D) {
+  const R = D.R, n = R.length; if (!R || n < 60) return;
+  const lg = p => Math.log(Math.max(.01, Math.min(.99, p)) / (1 - Math.max(.01, Math.min(.99, p))));
+  const y = R.map(s => s.r), mu = y.reduce((a, b) => a + b) / n;
+  // prognoza OOF po połączeniu (jeśli włączone)
+  const P = R.map((s, i) => { const b = D.blend; if (!b) return D.p0[i]; const v = D.Xb[i].reduce((a, x, j) => a + x * b[j], 0); return Math.max(1, Math.min(10, D.p0[i] + Math.max(-1.2, Math.min(1.2, v - D.p0[i])))); });
+  const ord = R.map((_, i) => i).sort((a, b) => (a * 7919 % 101) - (b * 7919 % 101)), fold = new Array(n); ord.forEach((i, k) => fold[i] = k % 5);
+  const info = S.refine = { n };
+
+  /* 10. eksperci: rodziny treści (k-średnich na osiach treści z opisów), każda z własną poprawką prognozy */
+  const ev = t => t.ev ? t.ev.map(x => x / 100) : null, withEv = R.map(s => ev(s.t));
+  let corrF = null;
+  if (withEv.filter(Boolean).length > n * .6) {
+    const K = 5, pts = withEv.map((v, i) => [v, i]).filter(x => x[0]), d2 = (a, b) => a.reduce((s, x, j) => s + (x - b[j]) ** 2, 0);
+    let C = Array.from({ length: K }, (_, k) => pts[Math.floor((k + .5) * pts.length / K)][0].slice());
+    for (let it = 0; it < 15; it++) {
+      const acc = Array.from({ length: K }, () => [Array(8).fill(0), 0]);
+      for (const [v] of pts) { let b = 0, bd = 1e9; C.forEach((c, k) => { const d = d2(v, c); if (d < bd) { bd = d; b = k; } }); v.forEach((x, j) => acc[b][0][j] += x); acc[b][1]++; }
+      C = acc.map(([s, c], k) => c ? s.map(x => x / c) : C[k]);
+    }
+    const tau = (() => { const a = pts.map(([v]) => Math.min(...C.map(c => d2(v, c)))).sort((a, b) => a - b); return a[a.length >> 1] || 1; })();
+    const gate = v => { if (!v) return null; const z = C.map(c => Math.exp(-d2(v, c) / tau)), sz = z.reduce((a, b) => a + b) || 1; return z.map(x => x / sz); };
+    const G = withEv.map(gate);
+    const fit = idx => C.map((_, k) => {   // ważona regresja reszty na [1, p−μ] ze ściąganiem do zera
+      let a = 0, b = 0, c = 0, d = 0, e = 0; const L = 8;
+      for (const i of idx) { if (!G[i]) continue; const w = G[i][k], x = P[i] - mu, r = y[i] - P[i]; a += w; b += w * x; c += w * x * x; d += w * r; e += w * x * r; }
+      a += L; c += L * 4; const det = a * c - b * b || 1; return [(c * d - b * e) / det, (a * e - b * d) / det];
+    });
+    const corr = (W, g, p) => g ? g.reduce((s, w, k) => s + w * (W[k][0] + W[k][1] * (p - mu)), 0) : 0;
+    const errs = [0, .5, 1].map(() => 0), oofC = new Array(n).fill(0);
+    for (let f = 0; f < 5; f++) { const W = fit(R.map((_, i) => i).filter(i => fold[i] !== f)); for (let i = 0; i < n; i++) if (fold[i] === f) oofC[i] = corr(W, G[i], P[i]); }
+    [0, .5, 1].forEach((gm, j) => { for (let i = 0; i < n; i++) errs[j] += Math.abs(Math.max(1, Math.min(10, P[i] + gm * oofC[i])) - y[i]); });
+    const j = errs.indexOf(Math.min(...errs)), gm = [0, .5, 1][j];
+    info.expK = K; info.expGain = 1 - errs[j] / errs[0]; info.expOn = gm > 0 && info.expGain > .003;
+    if (info.expOn) {
+      const W = fit(R.map((_, i) => i)); corrF = t => gm * corr(W, gate(ev(t)), S.preds.get(t.id));
+      for (let i = 0; i < n; i++) P[i] = Math.max(1, Math.min(10, P[i] + gm * oofC[i]));
+      for (const t of S.cat) { const c = corrF(t); if (c) S.preds.set(t.id, Math.max(1, Math.min(10, S.preds.get(t.id) + c))); }
+    }
+  }
+
+  /* 1. model porządkowy: P(ocena ≤ k) = σ((θk − prognoza)/s) – rozkład szans na każdą pełną ocenę */
+  const sg = x => 1 / (1 + Math.exp(-x));
+  let th = Array.from({ length: 9 }, (_, k) => k + 1.5), sc = .7;
+  const ll = (th, sc) => { let L = 0; for (let i = 0; i < n; i++) { const k = y[i], hi = k <= 9 ? sg((th[k - 1] - P[i]) / sc) : 1, lo = k >= 2 ? sg((th[k - 2] - P[i]) / sc) : 0; L += Math.log(Math.max(1e-6, hi - lo)); } return L; };
+  let cur = ll(th, sc);
+  for (let it = 0; it < 60; it++) {   // proste przeszukiwanie współrzędnych – stabilne i wystarczające dla 10 parametrów
+    let moved = false;
+    for (let j = 0; j <= 9; j++) for (const st of [.15, -.15, .04, -.04]) {
+      const t2 = th.slice(); let s2 = sc; if (j < 9) t2[j] += st; else s2 = Math.max(.2, sc + st);
+      if (j < 9 && ((j > 0 && t2[j] <= t2[j - 1]) || (j < 8 && t2[j] >= t2[j + 1]))) continue;
+      const v = ll(t2, s2); if (v > cur + 1e-6) { th = t2; sc = s2; cur = v; moved = true; }
+    }
+    if (!moved) break;
+  }
+  S.ord = { th, sc, ll: cur / n };
+  const hitR = P.filter((p, i) => Math.round(p) === y[i]).length / n, hitO = P.filter((p, i) => ordMode(p) === y[i]).length / n;
+  info.ordHit = hitO; info.roundHit = hitR;
+
+  /* 5. + 4. uczenie rankingu: wynik = prognoza + w·[niepewność, szansa 9–10, ryzyko]; wagi z par Twoich ocen i pojedynków */
+  const U = R.map(s => (S.unc && S.unc.get(s.id)) || 1), LT = D.oofTop.map(lg), LR = D.oofRisk.map(lg);
+  const feat = i => [U[i], LT[i], LR[i]];
+  const pairs = [];
+  for (let a = 0; a < n; a++) for (let k = 0; k < 12; k++) { const b = (a * 31 + k * 977 + 7) % n; if (y[a] > y[b]) pairs.push([a, b, y[a] >= 9 ? 2 : 1]); else if (y[b] > y[a]) pairs.push([b, a, y[b] >= 9 ? 2 : 1]); }
+  const pos = new Map(R.map((s, i) => [s.id, i]));
+  for (const [w, l, tie] of S.local.duels || []) if (!tie && pos.has(w) && pos.has(l)) pairs.push([pos.get(w), pos.get(l), 3]);
+  const fitRank = pp => {
+    let w = [0, 0, 0]; const lr = .02;
+    for (let it = 0; it < 120; it++) {
+      const g = [0, 0, 0]; let W = 0;
+      for (const [a, b, wt] of pp) { const fa = feat(a), fb = feat(b), d = (P[a] - P[b]) + w.reduce((s, x, j) => s + x * (fa[j] - fb[j]), 0), q = sg(-1.5 * d) * 1.5 * wt; for (let j = 0; j < 3; j++) g[j] += q * (fa[j] - fb[j]); W += wt; }
+      for (let j = 0; j < 3; j++) w[j] = Math.max(-1.5, Math.min(1.5, w[j] + lr * (g[j] / W * 10 - .02 * w[j])));
+    }
+    return w;
+  };
+  const prec = (score, idx) => { const s = idx.map(i => [score(i), i]).sort((a, b) => b[0] - a[0]).slice(0, Math.max(3, Math.ceil(idx.length / 10))); return s.filter(([, i]) => y[i] >= 9).length / s.length; };
+  let pb = 0, pr = 0;
+  for (let f = 0; f < 5; f++) {
+    const te = R.map((_, i) => i).filter(i => fold[i] === f), w = fitRank(pairs.filter(([a, b]) => fold[a] !== f && fold[b] !== f));
+    pb += prec(i => P[i], te); pr += prec(i => P[i] + w.reduce((s, x, j) => s + x * feat(i)[j], 0), te);
+  }
+  info.precBase = pb / 5; info.precRank = pr / 5;
+  const w = fitRank(pairs); info.rankW = w;
+  S.rank = info.precRank > info.precBase + .005 ? new Map() : null;
+  if (S.rank) for (const t of S.cat) {
+    if (S.myRatings.has(t.id)) continue;
+    const p = S.preds.get(t.id), u = (S.unc && S.unc.get(t.id)) || 1, pt = D.prob.get(t.id), rk = D.risk.get(t.id);
+    S.rank.set(t.id, p + w[0] * u + (pt != null ? w[1] * lg(pt) : w[1] * lg(.05)) + (rk != null ? w[2] * lg(rk) : w[2] * lg(.3)));
+  }
+}
+function ordHTML(t, p) {
+  const d = ordDist(p); if (!d) return '';
+  const c = certainty(t), lab = { sure: ['Pewniak', 'model zna podobne tytuły i dużo o nich wie'], mid: ['Dość pewne', ''], lottery: ['Loteria', 'mało podobnych ocen – wynik może mocno odbiegać'] }[c];
+  const ks = [5, 6, 7, 8, 9, 10], low = d.slice(0, 5).reduce((a, b) => a + b), mx = Math.max(low, ...ks.slice(1).map(k => d[k - 1]));
+  const row = (l, v) => `<div class="od"><span>${l}</span><i style="width:${Math.round(v / mx * 100)}%"></i><b>${Math.round(v * 100)}%</b></div>`;
+  return `<div class="d-sec"><h3>Jak ocenisz – rozkład</h3>${row('≤5', low)}${ks.slice(1).map(k => row(k, d[k - 1])).join('')}
+    <p style="margin-top:6px"><b class="${c === 'sure' ? 'good' : c === 'lottery' ? 'bad' : ''}">${lab[0]}</b>${lab[1] ? ` – ${lab[1]}` : ''}</p></div>`;
+}
+function layersHTML() {
+  const I = S.refine || {}, T = S.local.tune || {}, pc = x => Math.round(x * 100) + '%', cat = S.cat;
+  const nEm = cat.filter(t => t.em).length, nTw = cat.filter(t => t.tw != null).length, nSs = cat.filter(t => t.ss?.length).length;
+  const li = [];
+  li.push(`<b>Treść opisów</b> (wielojęzyczny model językowy): ${nEm ? `${nEm} tytułów z wektorem znaczeń` : 'czeka na najbliższą aktualizację danych'}.`);
+  li.push(`<b>Bliźniacy</b> – widzowie MovieLens najbardziej zgodni z Tobą: ${nTw ? `ich ocena dla ${nTw} filmów` : 'czeka na aktualizację danych'}.`);
+  li.push(`<b>Model porządkowy</b>: ${I.ordHit != null ? `trafia dokładną ocenę w ${pc(I.ordHit)} (zaokrąglenie prognozy: ${pc(I.roundHit)})` : '–'}.`);
+  li.push(`<b>Eksperci od rodzin treści</b>: ${I.expK ? (I.expOn ? `włączeni, ${I.expK} rodzin, błąd mniejszy o ${pc(I.expGain)}` : 'nie poprawiają trafności – wyłączeni') : 'potrzebują wektorów treści'}.`);
+  li.push(`<b>Uczenie rankingu</b>: wśród 10% najwyżej ustawionych Twoje 9–10 to ${I.precBase != null ? `${pc(I.precRank)} (sama prognoza: ${pc(I.precBase)}) – ${S.rank ? 'ranking włączony' : 'bez zysku, wyłączony'}` : '–'}.`);
+  li.push(`<b>Osobny model seriali</b>: ${T.tvA ? `domieszka ${pc(T.tvA)}, błąd na serialach mniejszy o ${pc(T.tvGain || 0)}` : 'nie poprawia trafności lub za mało ocen seriali'}${nSs ? ` · oceny sezonów dla ${nSs} seriali` : ''}.`);
+  li.push(`<b>Oceny wpisane hurtem</b>: ${bulkDates().size ? `${bulkDates().size} takich dni – ${T.bulkW ? 'ważą mniej' : 'ważą normalnie (tak trafniej)'}` : 'brak'}. <b>Korekta popularności</b>: ${T.ipw ? 'włączona' : 'wyłączona (bez zysku)'}.`);
+  const imp = Object.values(S.local.imp || {}).filter(x => x[0] >= 6).length;
+  li.push(`<b>Ciche sygnały</b>: ${Object.keys(S.local.opened || {}).length} otwartych bez oceny, ${imp} wielokrotnie pomijanych.`);
+  return `<div class="section-h">Warstwy modelu</div><ul class="reasons">${li.map(x => `<li>${x}</li>`).join('')}</ul>`;
+}
+/* rozkład szans na pełne oceny 1–10 dla prognozy p */
+function ordDist(p) {
+  const O = S.ord; if (!O) return null; const sg = x => 1 / (1 + Math.exp(-x)), c = O.th.map(t => sg((t - p) / O.sc));
+  return Array.from({ length: 10 }, (_, k) => (k < 9 ? c[k] : 1) - (k ? c[k - 1] : 0));
+}
+function ordMode(p) { const d = ordDist(p); if (!d) return Math.round(p); let b = 0; d.forEach((x, k) => { if (x > d[b]) b = k; }); return b + 1; }
+/* 5. pewniak czy loteria: jak szeroki jest rozkład wokół prognozy */
+function certainty(t) {
+  const u = (S.unc && S.unc.get(t.id)) || 1, all = S._uncQ || (S._uncQ = [...S.unc.values()].sort((a, b) => a - b)), q = all.length ? all.findIndex(x => x >= u) / all.length : .5;
+  return q < .33 ? 'sure' : q > .7 ? 'lottery' : 'mid';
 }
 
 /* Dziennik przewidywań – żeby sprawdzić model na tym, co obejrzysz w przyszłości. */
@@ -678,7 +854,7 @@ function famPenalty(t) {
 }
 function rankRecs(items) {
   const SL = S.local.sl || {}, risk = SL.risk || 0;
-  const score = t => (S.preds.get(t.id) ?? 0) - .35 * (1 - .4 * risk) * ((S.unc && S.unc.get(t.id)) || 0) - famPenalty(t) * (1 - .3 * risk) + (t.pop > 30 ? .02 : 0) + sliderAdj(t, SL);
+  const score = t => (S.rank?.has(t.id) ? S.rank.get(t.id) + .2 * risk * ((S.unc && S.unc.get(t.id)) || 0) : (S.preds.get(t.id) ?? 0) - .35 * (1 - .4 * risk) * ((S.unc && S.unc.get(t.id)) || 0)) - famPenalty(t) * (1 - .3 * risk) + (t.pop > 30 ? .02 : 0) + sliderAdj(t, SL);
   const sorted = items.map(t => [score(t), t]).sort((a, b) => b[0] - a[0]);
   const head = sorted.slice(0, 160), rest = sorted.slice(160).map(x => x[1]);
   const chosen = [], used = new Map();
@@ -1225,6 +1401,13 @@ function hero(t) {
     <div class="h-bot">${why ? `<div class="why">${esc(why)}</div>` : ''}
       <div class="h-meta"><span class="match"><b>${fmt(S.preds.get(t.id))}</b> dla Ciebie</span><span>${esc(meta)}</span></div></div></button>`;
 }
+/* 9. które tytuły widziałeś na półkach (raz dziennie) – długo pomijane uczą model delikatnie „raczej nie” */
+function logImpressions(ids) {
+  const I = S.local.imp = S.local.imp || {}, d = today();
+  for (const id of ids) { const x = I[id]; if (!x) I[id] = [1, d]; else if (x[1] !== d) { x[0]++; x[1] = d; } }
+  const ks = Object.keys(I); if (ks.length > 4000) ks.sort((a, b) => I[a][1].localeCompare(I[b][1])).slice(0, ks.length - 3500).forEach(k => delete I[k]);
+  saveLocal();
+}
 function viewRec() {
   const v = $('#view');
   if (!S.model) {
@@ -1254,12 +1437,17 @@ function viewRec() {
     if (rs.items.length) html += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
     html += `<button class="quick" data-fest style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)">🏆</i><div><b>Przewodnik festiwalowy</b><span>Cannes, Wenecja, Berlinale, Oscary – ostatnie edycje, ułożone dla Ciebie</span></div></button>`;
     let shv = '';
+    setTimeout(() => logImpressions(used), 0);
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
     shv += shelf('Na Twoich serwisach', pick(mineSubs, 12));
     shv += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)).sort((a, b) => (availInfo(a).k === 'mine' ? 0 : 1) - (availInfo(b).k === 'mine' ? 0 : 1)), 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
     shv += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
     shv += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
     shv += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
+    if (S.ord) {   // 5. loteria: mniej pewne prognozy, ale z realną szansą na Twoje 10
+      const lot = items.slice(0, 600).filter(t => certainty(t) === 'lottery').map(t => [ordDist(S.preds.get(t.id))[9] + ordDist(S.preds.get(t.id))[8] * .5, t]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
+      shv += shelf('Loteria – może być 10', pick(lot, 10), 'model mniej pewny, ale szansa na arcydzieło wysoka');
+    }
     shv += shelf('Szpiegowskie dla Ciebie', pick(items.filter(t => feats(t).includes('hspy')), 12), '<button class="linkbtn" data-chip="themes:spy">wszystkie ›</button>');
     shv += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
     shv += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
@@ -1534,7 +1722,7 @@ function histHTML() {
 async function openDetail(id) {
   const t = S.byId.get(id); if (!t) return;
   { const body = $('#sheet .sheet-body'); if (!$('#sheet').hidden && body.innerHTML && body.dataset.id !== id) { (S.sheetStack = S.sheetStack || []).push({ html: body.innerHTML, y: body.scrollTop, id: body.dataset.id }); if (S.sheetStack.length > 8) S.sheetStack.shift(); } }
-  if (!S.myRatings.has(id)) { S.local.opened = S.local.opened || {}; if (!S.local.opened[id]) { S.local.opened[id] = new Date().toISOString(); saveLocal(); } }
+  if (!S.myRatings.has(id)) { S.local.opened = S.local.opened || {}; if (!S.local.opened[id]) S.local.opened[id] = new Date().toISOString(); S.local.openN = S.local.openN || {}; S.local.openN[id] = (S.local.openN[id] || 0) + 1; saveLocal(); }
   const p = S.preds.get(id), mine = S.myRatings.get(id);
   const reasons = mine ? [] : explain(t, 4);
   const pv = Object.entries(t.pv || {}).sort((a, b) => 'sfarb'.indexOf(a[1]) - 'sfarb'.indexOf(b[1]));
@@ -1557,6 +1745,7 @@ async function openDetail(id) {
   </div>
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
+  ${!mine && p != null ? ordHTML(t, p) : ''}
   ${!mine && S._dna?.v?.prob.has(t.id) ? (() => { const D = S._dna.v, pr = D.prob.get(t.id), rk = D.risk.get(t.id); return `<div class="d-sec"><h3>Szanse według Twoich ocen</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%)<br>Ryzyko rozczarowania (6 lub niżej): <b class="${rk > .22 ? 'bad' : ''}">${Math.round(rk * 100)}%</b> (średnio ${Math.round(D.riskBase * 100)}%)${pr >= .2 ? `<br><small style="color:var(--tx2)">Najbliżej: ${esc(D.near(t).join(', '))}</small>` : ''}</p></div>`; })() : ''}
   ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
@@ -2468,7 +2657,23 @@ function extraDense(t) {
     pc ? (pc[0] - .35) / .15 : 0, pc ? (pc[1] - .35) / .15 : 0, pc ? pc[2] / .1 : 0,   // 4. plakat: jasność, nasycenie, ciepło
     tp, ch,                                            // 3. tempo i kameralność
     vn ? vs / Math.sqrt(vn) : 0,                       // 8. słownik Twoich krytyków
+    ...contentDense(t), ...twinDense(t), ...tvDense(t),
   ];
+}
+/* 3. treść: wektory znaczeń opisów (pipeline) – [knn ocen podobnych treściowo, bliżej 9–10 niż ≤6, jest?] + 8 osi treści */
+function contentDense(t) {
+  const e = t.em, v = t.ev || [];
+  return [e ? e[0] : 0, e ? (e[1] - e[2]) * 5 : 0, e ? 1 : 0, ...Array.from({ length: 8 }, (_, i) => (v[i] || 0) / 100)];
+}
+/* 2. bliźniacy: widzowie (MovieLens) najbardziej zgodni z Tobą – ich ocena tytułu i pewność */
+function twinDense(t) { if (t.tw == null) return [0, 0]; const c = Math.min(1, (t.twn || 0) / 15); return [t.tw * c, c]; }
+/* 8. seriale: forma sezonów (IMDb/TMDB per sezon), liczba sezonów, zakończony */
+function tvDense(t) {
+  if (typ(t) !== 't') return [0, 0, 0, 0];
+  const ss = (t.ss || []).filter(x => x > 0), n = t.seasons || ss.length || 1;
+  const trend = ss.length >= 2 ? Math.max(-2, Math.min(2, (ss.at(-1) - ss[0]) / 1.5)) : 0;
+  const best = ss.length ? (Math.max(...ss) - 7.8) / .8 : 0;
+  return [trend, best, /^(Ended|Canceled)$/.test(t.status || '') ? 1 : 0, Math.log2(n) / 2 - .5];
 }
 /* 2. Skala z epoki: ocena wyrażona tak, jak oceniasz dziś (średnia i rozrzut z okresu oceny → obecne) */
 function eraNormalize(out) {
@@ -2540,7 +2745,7 @@ const DNA_TOP = 9, DNA_M = 4;
 const dnaQ = t => { const q = [t.fr, t.ir].filter(Boolean); return q.length ? q.reduce((a, b) => a + b, 0) / q.length : null; };
 const DENSE_NAMES = ['ocena IMDb', 'ocena Filmwebu', 'krytycy ponad widzów', 'popularność', 'rok produkcji', 'serial', 'długość', 'nagrody', 'widzowie o podobnym guście (MovieLens)', 'pewność MovieLens',
   'Rotten Tomatoes ponad IMDb', 'Metacritic ponad IMDb', 'ciężar tematu', 'Twoi krytycy z Filmwebu', 'średnia Twoich krytyków', 'polaryzacja ocen widzów', 'udział ocen 9–10 na Filmwebie', 'kolejna część serii',
-  'Twoje oceny poprzednich części', 'jasność plakatu', 'nasycenie plakatu', 'ciepło plakatu', 'tempo', 'kameralność', 'słownik Twoich krytyków', 'wyróżniki Twoich arcydzieł', 'podobieństwo do Twoich 9–10'];
+  'Twoje oceny poprzednich części', 'jasność plakatu', 'nasycenie plakatu', 'ciepło plakatu', 'tempo', 'kameralność', 'słownik Twoich krytyków', 'treść: oceny podobnych opisów', 'treść: bliżej Twoich 9–10 niż ≤6', 'treść znana', 'oś treści 1', 'oś treści 2', 'oś treści 3', 'oś treści 4', 'oś treści 5', 'oś treści 6', 'oś treści 7', 'oś treści 8', 'Twoi bliźniacy (MovieLens)', 'pewność bliźniaków', 'serial: forma kolejnych sezonów', 'serial: najlepszy sezon', 'serial zakończony', 'liczba sezonów', 'wyróżniki Twoich arcydzieł', 'podobieństwo do Twoich 9–10'];
 function dnaLabel(f) {
   const k = f[0], v = f.slice(1);
   if (k === 'p') return fwGenre(v) ? fwGenre(v).toLowerCase() : null;
@@ -2714,6 +2919,7 @@ function dnaCompute() {
   }
   out.mae0 = e0 / R.length; out.mae1 = e1 / R.length;
   out.blend = out.mae1 < out.mae0 - .01 ? ols(X, yv) : null;
+  out.R = R; out.p0 = p0; out.oofTop = MT.oof; out.oofRisk = ML.oof; out.Xb = X;
 
   /* kandydaci i przeliczenie prognoz */
   out.prob = new Map(); out.risk = new Map();
@@ -2851,6 +3057,7 @@ function openDna(tab) {
       <div class="section-h">Ryzyko rozczarowania</div><div class="note">Drugi model, uczony na Twoich ocenach 6 i niższych (${Math.round(D.riskBase * 100)}% ocen). Trafność AUC <b>${fmt(D.riskAuc, 2)}</b>. Tytuły z ryzykiem powyżej 22% nie trafiają do „Pewniaków”.</div>
       <div class="section-h">Filmy i seriale osobno</div><div class="note">Szanse są kalibrowane osobno: filmy – ${D.cal.m.n} ocen, w tym ${D.cal.m.pos} na 9–10${D.cal.m.own ? '' : ' (za mało – wspólna kalibracja)'}; seriale – ${D.cal.t.n} ocen, w tym ${D.cal.t.pos} na 9–10${D.cal.t.own ? '' : ' (za mało – wspólna kalibracja)'}.</div>
       <div class="section-h">Wspólna prognoza „dla Ciebie”</div><div class="note">Zwykła prognoza, szansa na 9–10 i ryzyko łączone w jedną ocenę z wagami dobranymi na Twoich ocenach. Średni błąd: sam model <b>±${fmt(D.mae0, 2)}</b>, po połączeniu <b>±${fmt(D.mae1, 2)}</b> – ${D.blend ? '<b>połączenie włączone</b> (zmienia prognozę najwyżej o 1,2 pkt)' : 'połączenie nie poprawia trafności, więc jest wyłączone'}.</div>
+      ${layersHTML()}
       <div class="section-h">Najsilniejsze sygnały arcydzieła</div><div class="dna-num">${D.weights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} szansę na 9–10</span></div>`).join('')}</div>
       <div class="section-h">Najsilniejsze sygnały rozczarowania</div><div class="dna-num">${D.riskWeights.map(([n, w]) => `<div><b>${esc(n)}</b>${dnaBar(-w * 1.5)}<span>${w > 0 ? 'zwiększa' : 'zmniejsza'} ryzyko oceny 6 lub niżej</span></div>`).join('')}</div>`;
   }
