@@ -663,7 +663,7 @@ function refineModel(D) {
 
   /* 5. + 4. uczenie rankingu: wynik = prognoza + w·[niepewność, szansa 9–10, ryzyko]; wagi z par Twoich ocen i pojedynków */
   const U = R.map(s => (S.unc && S.unc.get(s.id)) || 1), LT = D.oofTop.map(lg), LR = D.oofRisk.map(lg);
-  const feat = i => [U[i], LT[i], LR[i]];
+  const F = R.map((_, i) => [U[i], LT[i], LR[i]]), feat = i => F[i];
   const pairs = [];
   for (let a = 0; a < n; a++) for (let k = 0; k < 12; k++) { const b = (a * 31 + k * 977 + 7) % n; if (y[a] > y[b]) pairs.push([a, b, y[a] >= 9 ? 2 : 1]); else if (y[b] > y[a]) pairs.push([b, a, y[b] >= 9 ? 2 : 1]); }
   const pos = new Map(R.map((s, i) => [s.id, i]));
