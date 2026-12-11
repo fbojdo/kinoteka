@@ -1451,7 +1451,7 @@ function viewRec() {
     shv += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
     if (S.ord) {   // 5. loteria: mniej pewne prognozy, ale z realną szansą na Twoje 10
       const lot = items.slice(0, 600).filter(t => certainty(t) === 'lottery').map(t => [ordDist(S.preds.get(t.id))[9] + ordDist(S.preds.get(t.id))[8] * .5, t]).sort((a, b) => b[0] - a[0]).map(x => x[1]);
-      shv += shelf('Loteria – może być 10', pick(lot, 10), 'model mniej pewny, ale szansa na arcydzieło wysoka');
+      shv += shelf('Loteria – może być 10', pick(lot, 10));
     }
     shv += shelf('Szpiegowskie dla Ciebie', pick(items.filter(t => feats(t).includes('hspy')), 12), '<button class="linkbtn" data-chip="themes:spy">wszystkie ›</button>');
     shv += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
