@@ -1459,7 +1459,7 @@ function viewRec() {
     shv += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
     if (rs.items.length) shv += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
     // minimalnie: 4 najlepsze półki (kolejność wg tego, jak oceniasz tytuły z każdej), reszta po stuknięciu
-    const ord = shelfOrder(shv), parts = ord.split(/(?=<div class="shelf-blk")/), head = parts.shift(), SH = 4;
+    const ord = shelfOrder(shv), i0 = Math.max(0, ord.indexOf('<div class="shelf-blk"')), head = ord.slice(0, i0), parts = ord.slice(i0).split(/(?=<div class="shelf-blk")/).filter(Boolean), SH = 4;
     html += head + parts.slice(0, SH).join('');
     const cc = collCards();
     if (parts.length > SH || cc) html += S.moreShelves ? parts.slice(SH).join('') + cc + `<button class="linkbtn moresh" data-chip="__shelves">Mniej półek</button>`
