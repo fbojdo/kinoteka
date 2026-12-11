@@ -1317,7 +1317,9 @@ function renderChips() {
   ];
   if (S.local.subs.length) chips.push(['subs', 'Moje serwisy', f.onlySubs]);
   chips.push(['eu', 'Europejskie', (f.regions || []).includes('eu')], ['pl', 'Polskie', f.country === 'PL'], ['aw:oscar', 'Oscary', f.awards.includes('oscar')]);
-  el.innerHTML = chips.map(([k, l, on]) => `<button class="chip${on ? ' on' : ''}" data-chip="${k}">${l}</button>`).join('');
+  const vis = S.chipsAll ? chips : chips.filter((c, i) => i < 5 || c[2]);
+  el.innerHTML = vis.map(([k, l, on]) => `<button class="chip${on ? ' on' : ''}" data-chip="${k}">${l}</button>`).join('')
+    + `<button class="chip ghost" data-chip="__more">${S.chipsAll ? 'Mniej' : 'Więcej…'}</button>`;
 }
 
 function card(t, mode) {
@@ -1328,13 +1330,13 @@ function card(t, mode) {
   const sc = [];
   if (t.fr) sc.push(`<span class="sc">Filmweb <b>${fmt(t.fr)}</b></span>`);
   if (t.ir) sc.push(`<span class="sc">IMDb <b>${fmt(t.ir)}</b></span>`);
-  if (t.rt != null) sc.push(`<span class="sc">RT <b>${t.rt}%</b></span>`);
-  if (t.mc != null) sc.push(`<span class="sc">MC <b>${t.mc}</b></span>`);
+  if (t.rt != null && mode !== 'rec' && mode !== 'newsvc') sc.push(`<span class="sc">RT <b>${t.rt}%</b></span>`);
+  if (t.mc != null && mode !== 'rec' && mode !== 'newsvc') sc.push(`<span class="sc">MC <b>${t.mc}</b></span>`);
   if (!t.ir && !t.fr && t.tv > 30) sc.push(`<span class="sc">TMDB <b>${fmt(t.tr)}</b></span>`);
   const aw = (t.aw || []).length ? `<span class="aw">🏆 ${t.aw.slice(0, 3).map(a => AWARDS[a]).join(', ')}</span>` : '';
   const nsv = mode === 'newsvc' || S.f.newSvc ? newOnServices(t) : null;
   const nsb = nsv ? `<span class="aw nsv">✦ ${esc(nsv.l)} · ${dpl(nsv.d)}</span>` : '';
-  const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 5)
+  const provs = Object.entries(t.pv || {}).filter(([, c]) => 'sfa'.includes(c)).sort((a, b) => (provInfo(a[0])?.[2] ?? 99) - (provInfo(b[0])?.[2] ?? 99)).slice(0, 3)
     .map(([id]) => { const pi = provInfo(id); return pi?.[1] ? `<img src="${IMG}w45${pi[1]}" alt="${esc(pi[0])}" title="${esc(pi[0])}" loading="lazy">` : ''; }).join('');
   const avb = mode === 'want' ? availBadge(t) : '';
   const why = mode === 'crit' ? t._critWhy : mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
@@ -1350,7 +1352,7 @@ function card(t, mode) {
 const ACT_MODES = new Set(['rec', 'dna', 'want', 'newsvc', 'crit', 'like', 'coll']);
 function cardActs(t, mode) {
   const w = S.want.has(t.id);
-  return `<div class="cact" data-cid="${t.id}"><button data-ca="rate">✓ Widziałem – oceń</button><button data-ca="later">${mode === 'want' ? 'Usuń z listy' : w ? '★ Na liście' : '+ Na później'}</button><button data-ca="no">Nie dla mnie</button></div>`;
+  return `<div class="cact" data-cid="${t.id}"><button data-ca="rate">✓ Oceń</button><button data-ca="later">${mode === 'want' ? 'Usuń' : w ? '★ Na liście' : '+ Później'}</button><button data-ca="no" aria-label="Nie dla mnie">✕</button></div>`;
 }
 function list(items, mode, src) {
   const shown = items.slice(0, S.limit), acts = ACT_MODES.has(mode);
@@ -1433,18 +1435,12 @@ function viewRec() {
     const pick = (arr, n) => { const out = []; for (const t of arr) { if (out.length >= n) break; if (!used.has(t.id)) { out.push(t); used.add(t.id); } } return out; };
     const top = pick(items.filter(t => t.p || t.bd), 1)[0];
     if (top) html += hero(top);
-    html += `<button class="quick big" data-pick="start"><i style="background:linear-gradient(135deg,#ff375f,#bf5af2)">?</i><div><b>Nie wiem, co obejrzeć</b><span>4 stuknięcia – czas, nastrój, z kim, gdzie – i jeden pewny wybór</span></div></button>`;
-    html += `<button class="quick" data-quick style="margin-top:8px"><i>⚡︎</i><div><b>Szybkie dopasowanie</b><span>10 pytań, które najbardziej wyostrzą rekomendacje</span></div></button>`;
-    html += `<button class="quick" data-like-open style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#64d2ff)">≈</i><div><b>Więcej takich jak…</b><span>Wybierz 1–3 ulubione filmy – znajdę podobne w tonie i stylu</span></div></button>`;
-    html += `<button class="quick" data-dna="cand" style="margin-top:8px"><i style="background:linear-gradient(135deg,#ffd60a,#ff375f)">✦</i><div><b>DNA Twoich arcydzieł</b><span>Co łączy Twoje 9–10 – i które tytuły mają największą szansę na kolejną 10</span></div></button>`;
-    html += `<button class="quick" data-duelskip style="margin-top:8px"><i style="background:linear-gradient(135deg,#ff9f0a,#ff375f)">⚔︎</i><div><b>Pojedynki</b><span>Który z dwóch filmów był lepszy? Rozróżnia tytuły o tej samej ocenie</span></div></button>`;
+    const tool = (attr, ic, bg, l) => `<button class="tool" ${attr}><i style="background:${bg}">${ic}</i><span>${l}</span></button>`;
+    html += `<div class="tools">${tool('data-pick="start"', '?', 'linear-gradient(135deg,#ff375f,#bf5af2)', 'Co dziś?')}${tool('data-dna="cand"', '✦', 'linear-gradient(135deg,#ffd60a,#ff375f)', 'DNA')}${tool('data-like-open', '≈', 'linear-gradient(135deg,#30d158,#64d2ff)', 'Podobne')}${tool('data-quick', '⚡︎', 'linear-gradient(135deg,#5e5ce6,#0a84ff)', 'Dopasuj')}${tool('data-duelskip', '⚔︎', 'linear-gradient(135deg,#ff9f0a,#ff375f)', 'Pojedynki')}${tool('data-fest', '🏆', 'linear-gradient(135deg,#ffd60a,#ff9f0a)', 'Festiwale')}</div>`;
     const ns = newSvcRecs(items);
-    if (ns.length) html += `<div class="section-h">Nowe na Twoich serwisach<small>ostatni miesiąc · dopasowanie 7+</small></div>${list(ns.slice(0, 8), 'newsvc')}${ns.length > 8 ? `<button class="linkbtn" data-chip="newSvc" style="margin:6px 0 0">Pokaż wszystkie (${ns.length}) ›</button>` : ''}`;
+    if (ns.length) html += shelf('Nowe na Twoich serwisach', ns.slice(0, 12), `<button class="linkbtn" data-chip="newSvc">wszystkie (${ns.length}) ›</button>`);
     html += dnaShelf();
-    html += collCards();
     const rs = retroShelf(items);
-    if (rs.items.length) html += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
-    html += `<button class="quick" data-fest style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff9f0a)">🏆</i><div><b>Przewodnik festiwalowy</b><span>Cannes, Wenecja, Berlinale, Oscary – ostatnie edycje, ułożone dla Ciebie</span></div></button>`;
     let shv = '';
     setTimeout(() => logImpressions(used), 0);
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
@@ -1461,7 +1457,13 @@ function viewRec() {
     shv += shelf('Kino europejskie', pick(items.filter(t => ['eu', 'uk', 'pl'].includes(regionOf(t))), 12));
     shv += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
     shv += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
-    html += shelfOrder(shv);
+    if (rs.items.length) shv += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
+    // minimalnie: 4 najlepsze półki (kolejność wg tego, jak oceniasz tytuły z każdej), reszta po stuknięciu
+    const ord = shelfOrder(shv), parts = ord.split(/(?=<div class="shelf-blk")/), head = parts.shift(), SH = 4;
+    html += head + parts.slice(0, SH).join('');
+    const cc = collCards();
+    if (parts.length > SH || cc) html += S.moreShelves ? parts.slice(SH).join('') + cc + `<button class="linkbtn moresh" data-chip="__shelves">Mniej półek</button>`
+      : `<button class="linkbtn moresh" data-chip="__shelves">Więcej półek (${parts.length - SH + 1}) ›</button>`;
     html += `<div class="section-h">Wszystkie rekomendacje</div>`;
   } else {
     const top = items.find(t => t.p || t.bd);
@@ -2231,6 +2233,8 @@ document.addEventListener('click', e => {
   if (el.dataset.more != null) { S.limit += 60; render(); return; }
   if (el.dataset.mine) { S.mineTab = el.dataset.mine; S.limit = 40; render(); return; }
   if (el.dataset.sub) { const s = S.local.subs, i = s.indexOf(el.dataset.sub); i >= 0 ? s.splice(i, 1) : s.push(el.dataset.sub); saveLocal(); render(); return; }
+  if (el.dataset.chip === '__more') { S.chipsAll = !S.chipsAll; renderChips(); return; }
+  if (el.dataset.chip === '__shelves') { S.moreShelves = !S.moreShelves; render(); return; }
   if (el.dataset.chip) {
     const [k, v] = el.dataset.chip.split(':'), f = S.f;
     if (k === 'type') f.type = v;
@@ -3091,7 +3095,7 @@ function cardAction(btn) {
     const on = !S.want.has(id); S.local.want[id] = on; if (!on) delete S.local.want[id];
     saveLocal(); mergeRatings();
     if (!on && box.closest('[data-src="want"]')) { done('Usunięto z listy.'); return; }
-    btn.textContent = on ? '★ Na liście' : '+ Na później'; return;
+    btn.textContent = on ? '★ Na liście' : '+ Później'; return;
   }
   if (act === 'no') { box.innerHTML = `<span class="cq">Dlaczego?</span>${REASONS.filter(([k]) => k !== 'seen').map(([k, l]) => `<button data-ca="x${k}" class="rn wide">${l}</button>`).join('')}<button data-ca="back" class="rn">✕</button>`; return; }
   if (act[0] === 'x') { S.local.hidden[id] = 1; (S.local.rejects = S.local.rejects || {})[id] = act.slice(1); saveLocal(); done('Ukryto – model uwzględni powód.'); clearTimeout(S._rbT); S._rbT = setTimeout(() => { buildModel(); afterAction(); }, 1200); }
