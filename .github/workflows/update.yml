@@ -79,7 +79,7 @@ jobs:
 
       - name: Biblioteki obliczeniowe
         if: steps.prev.outcome != 'success'
-        run: pip install numpy pandas scipy pillow
+        run: pip install numpy pandas scipy pillow fastembed
 
       - name: Dane MovieLens (cache)
         if: steps.prev.outcome != 'success'
@@ -87,6 +87,14 @@ jobs:
         with:
           path: ml
           key: movielens-ml-32m
+
+      - name: Wektory treści i model językowy (cache)
+        if: steps.prev.outcome != 'success'
+        uses: actions/cache@v4
+        with:
+          path: emb
+          key: kinoteka-emb-${{ github.run_id }}
+          restore-keys: kinoteka-emb-
 
       - name: Pobierz dane (Filmweb, TMDB, IMDb, OMDb, Wikidata)
         if: steps.prev.outcome != 'success'

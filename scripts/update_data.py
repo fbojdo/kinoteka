@@ -260,6 +260,9 @@ def tmdb_details(key):
         "rd": (d.get("release_date") if kind == "movie" else d.get("first_air_date")) or None,
         "col": ((d.get("belongs_to_collection") or {}).get("id") or 0) if kind == "movie" else None,
         "ns": (max([x.get("air_date") or "" for x in d.get("seasons") or [] if (x.get("season_number") or 0) > 0 and (x.get("air_date") or "9") <= time.strftime("%Y-%m-%d")] or [""]) or None) if kind == "tv" else None,
+        "ss": [round(x.get("vote_average") or 0, 1) for x in sorted(d.get("seasons") or [], key=lambda x: x.get("season_number") or 0)
+               if (x.get("season_number") or 0) > 0 and (x.get("vote_average") or 0) > 0][:30] if kind == "tv" else None,
+        "ne": d.get("number_of_episodes") if kind == "tv" else None,
         "status": d.get("status"), "_ts": NOW, "_kn": {str(k): v for k, v in kwn.items()},
         "_pn": {str(p["provider_id"]): [p["provider_name"], p.get("logo_path"), p.get("display_priority", 99)]
                 for typ in ("flatrate", "free", "ads", "rent", "buy") for p in (prov.get(typ) or [])},
@@ -603,7 +606,7 @@ def main():
     if len(keys) < 50 and titles:  # awaria TMDB – nie kasuj katalogu
         keys |= set(titles)
     todo = [k for k in keys if k not in titles or "_kn" not in titles[k] or NOW - titles[k].get("_ts", 0) > TMDB_REFRESH_DAYS * 86400
-            or (k in svc_found and ("rd" not in titles[k] or NOW - titles[k].get("_ts", 0) > 4 * 86400))]   # serwisy: świeże daty sezonów
+            or (k[0] == "t" and "ss" not in titles[k]) or (k in svc_found and ("rd" not in titles[k] or NOW - titles[k].get("_ts", 0) > 4 * 86400))]   # serwisy: świeże daty sezonów
     todo.sort(key=lambda k: titles.get(k, {}).get("_ts", 0))
     log("TMDB szczegóły do pobrania:", len(todo))
     for i in range(0, len(todo), 500):
@@ -632,14 +635,16 @@ def main():
             from movielens import compute_cf
             my = {int(r["id"][1:]): r["r"] for r in me["ratings"] if (r.get("id") or "").startswith("m") and r.get("r")}
             cat_m = {int(k[1:]) for k in keys if k.startswith("m")}
-            cf = compute_cf(os.path.join(ROOT, "ml"), my, cat_m)
+            cf, tw = compute_cf(os.path.join(ROOT, "ml"), my, cat_m)
             if cf:
                 st["cf"] = {str(k): v for k, v in cf.items()}
-            STATUS["movielens"] = {"titles": len(cf), "my_matched": len(my)}
+            if tw:
+                st["tw"] = {str(k): v for k, v in tw.items()}
+            STATUS["movielens"] = {"titles": len(cf), "twins": len(tw), "my_matched": len(my)}
         except Exception as e:
             log("MovieLens: błąd", e)
             STATUS["notes"].append(f"MovieLens: {type(e).__name__}: {str(e)[:120]}")
-    cfmap = st.get("cf", {})
+    cfmap = st.get("cf", {}); twmap = st.get("tw", {})
 
     # 5. Wikidata (nagrody + id Filmwebu) – dla nowych i co 30 dni
     if st.get("aw_ver") != 2:
@@ -862,7 +867,7 @@ def main():
     save_state(st)
 
     # 8. Zapis danych dla aplikacji
-    catalog, overviews = [], {}
+    catalog, overviews, texts = [], {}, {}
     SKIP_TV = {10763, 10764, 10767}   # wiadomości, reality, talk-show
     for k in sorted(keys):
         t = titles.get(k)
@@ -908,12 +913,35 @@ def main():
             if cp.get("top"): o["ctop"] = cp["top"]
         if k.startswith("m") and k[1:] in cfmap:
             o["cf"], o["cfs"] = cfmap[k[1:]]
+        if k.startswith("m") and k[1:] in twmap:
+            o["tw"], o["twn"] = twmap[k[1:]]
         catalog.append(o)
         ovt = t.get("ov", "")
         fdesc = st.get("fwdesc", {}).get(fw_ids.get(k) or "")
         if fdesc and not (t.get("_ovl") == "pl" or re.search("[ąćęłńśźż]", ovt or "")):
             ovt = fdesc
         overviews.setdefault(str(hash_shard(k)), {})[k] = ovt
+        kwn = KEYWORDS
+        texts[k] = " | ".join(x for x in [t.get("t") or "", t.get("ot") or "",
+                                            ", ".join(GENRES.get(str(g), "") for g in t.get("g") or []),
+                                            ", ".join(st.get("fwgenres", {}).get(str(g), "") for g in (fgs or [])),
+                                            ", ".join(kwn.get(str(x), "") for x in (t.get("k") or [])[:20]),
+                                            (ovt or "")[:700]] if x)
+    # 7. Rozumienie treści (wektory znaczeń opisów) – osie treści + podobieństwo do Twoich ocen
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import embed
+        myr = {r["id"]: r["r"] for r in me["ratings"] if r.get("id") and r.get("r")}
+        emb, ekind = embed.run(texts, myr, ROOT, log)
+        for o in catalog:
+            e = emb.get(o["id"])
+            if e:
+                o["ev"] = e["ev"]
+                if "em" in e: o["em"] = e["em"]
+        STATUS["content"] = {"kind": ekind, "titles": sum(1 for o in catalog if o.get("em"))}
+    except Exception as e:
+        log("Treść: błąd", e)
+        STATUS["notes"].append(f"Treść: {type(e).__name__}: {str(e)[:120]}")
     used_kw = {str(x) for o in catalog for x in o.get("k", [])}
     meta = {
         "updated": time.strftime("%Y-%m-%d %H:%M", time.gmtime()) + " UTC",

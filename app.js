@@ -90,10 +90,18 @@ async function load() {
   } catch (e) { /* brak pliku */ }
   trackFilmwebChanges();
   mergeRatings();
-  buildModel();
+  { const t0 = performance.now(); buildModel(); dbg('buildModel ' + Math.round(performance.now() - t0) + ' ms'); }
   render();
   setTimeout(() => { updateBell(); syncNow(true); }, 400);
 }
+
+/* ?dbg w adresie: panel z błędami i czasami obliczeń (diagnostyka) */
+function dbg(m) {
+  if (!/dbg/.test(location.search)) return;
+  let el = document.getElementById('dbg'); if (!el) { el = document.createElement('pre'); el.id = 'dbg'; el.style.cssText = 'position:fixed;left:0;right:0;bottom:60px;max-height:40vh;overflow:auto;background:#000c;color:#0f0;font:11px monospace;z-index:99;margin:0;padding:6px;white-space:pre-wrap'; document.body.appendChild(el); }
+  el.textContent += m + '\n';
+}
+if (/dbg/.test(location.search)) { window.addEventListener('error', e => dbg('ERR ' + e.message + ' @' + e.lineno)); const cw = console.warn; console.warn = (...a) => { dbg('WARN ' + a.map(x => x && x.stack || String(x)).join(' ')); cw(...a); }; }
 
 /* Historia zmian ocen: {id: [[ocena, data, źródło], ...]} – nic nie ginie przy zmianie */
 function histPush(id, r, date, src) {
@@ -583,11 +591,11 @@ function buildModel() {
 }
 /* 1. wspólna prognoza: po przeliczeniu DNA łączy zwykłą prognozę z szansą na 9–10 i ryzykiem (wagi z walidacji) */
 function dnaRefresh() {
-  let D; try { D = dnaData(); } catch (e) { console.warn('DNA', e); return; }
+  let D; const t0 = performance.now(); try { D = dnaData(); dbg('dna ' + Math.round(performance.now() - t0) + ' ms'); } catch (e) { console.warn('DNA', e); return; }
   if (!D) return;
   S.risk = D.risk;
   if (D.blend) { for (const id of D.prob.keys()) { const t = S.byId.get(id); if (t && t._blend != null) S.preds.set(id, t._blend); } S.blendOn = true; }
-  if (S._refined !== S.model) { S._refined = S.model; try { refineModel(D); } catch (e) { console.warn('refine', e); } }
+  if (S._refined !== S.model) { S._refined = S.model; const t0 = performance.now(); try { refineModel(D); } catch (e) { console.warn('refine', e); } dbg('refine ' + Math.round(performance.now() - t0) + ' ms ' + JSON.stringify(S.refine)); }
   const el = $('#dnaShelf'); if (el) el.outerHTML = dnaShelf();
   if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && (D.blend || S.rank)) { const y = window.scrollY; render(); window.scrollTo(0, y); }
 }

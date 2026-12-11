@@ -18,7 +18,7 @@ def _log(*a):
 
 def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=60):
     """my_ratings: {tmdb_movie_id: ocena 1-10}; catalog_tmdb: set tmdb id filmów.
-    Zwraca {tmdb_id: (cf, cfs)}."""
+    Zwraca ({tmdb_id: (cf, cfs)}, {tmdb_id: (ocena bliźniaków, ilu ich oceniło)})."""
     import numpy as np
     import pandas as pd
     from scipy import sparse
@@ -61,7 +61,7 @@ def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=6
     rated = [t for t in my_ratings if t in iidx]
     if len(rated) < 15:
         _log("za mało Twoich filmów w MovieLens:", len(rated))
-        return {}
+        return {}, {}
     ri = np.array([iidx[t] for t in rated])
     my = np.array([my_ratings[t] for t in rated], dtype="float32")
     my_c = (my - my.mean()) * 0.5      # skala 1–10 → odchylenie porównywalne z gwiazdkami 0,5–5
@@ -72,7 +72,7 @@ def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=6
     co = (B @ Br.T).T
     sim = np.asarray(sim) / (norms[ri][:, None] * norms[None, :])
     sim = sim * (np.asarray(co) / (np.asarray(co) + shrink))   # mniej ufamy podobieństwom z małej liczby wspólnych widzów
-    out = {}
+    out, tw = {}, {}
     rated_pos = {iidx[t]: j for j, t in enumerate(rated)}
     for col, t in enumerate(items):
         if t not in catalog_tmdb and t not in my_ratings:
@@ -97,7 +97,7 @@ def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=6
         mn = np.sqrt(np.asarray(Br_s.T @ (my_c ** 2)).ravel()) + 1e-6
         simu = dotu / (xn * mn) * (nu / (nu + 12.0))
         simu[nu < 8] = 0
-        top = np.argsort(-simu)[:80]
+        top = np.argsort(-simu)[:150]
         top = top[simu[top] > 0.05]
         if len(top) >= 10:
             w = simu[top].astype("float32")
@@ -111,6 +111,7 @@ def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=6
                     continue
                 ub = float(num[col] / (den[col] + 0.5)) * 2
                 twins += 1
+                tw[int(t)] = (round(ub, 2), int(cnt[col]))
                 if int(t) in out:
                     cf, cs = out[int(t)]
                     out[int(t)] = (round(0.6 * cf + 0.4 * ub, 2), round(float(cs) + 0.3 * float(cnt[col]), 2))
@@ -119,5 +120,5 @@ def compute_cf(ml_dir, my_ratings, catalog_tmdb, max_users=90000, k=40, shrink=6
             _log(f"bliźniacy: {len(top)} widzów, filmów z ich sygnałem: {twins}")
     except Exception as e:  # nie psuj całości
         _log("bliźniacy: błąd", e)
-    _log("gotowe, filmów z sygnałem:", len(out))
-    return out
+    _log("gotowe, filmów z sygnałem:", len(out), "z sygnałem bliźniaków:", len(tw))
+    return out, tw
