@@ -51,6 +51,7 @@ function saveLocal() {
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (x, d = 1) => x == null ? '–' : Number(x).toFixed(d).replace('.', ',');
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/;   // tytuły pisane po japońsku, chińsku, koreańsku
 /* Oceniasz w pełnych punktach: prognoza 8,3 przy Twojej 8 to trafienie (zaokrąglenie). */
 const pRound = p => p == null ? null : Math.max(1, Math.min(10, Math.round(p)));
 const kfmt = n => n >= 1e6 ? fmt(n / 1e6) + ' mln' : n >= 1e3 ? Math.round(n / 1e3) + ' tys.' : String(n);
