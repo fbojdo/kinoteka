@@ -585,11 +585,28 @@ function buildModel() {
   S.ruleK = hasRules ? Math.max(.5, best[0]) : 0;
   S.ruleGain = base ? 1 - best[1] / base : 0;
   if (S.ruleK) for (const t of S.cat) S.preds.set(t.id, adjP(t, S.preds.get(t.id)));
+  supportShrink(real, mu);
   logPredictions();
   S.evalCache = null;
   S.pred0 = new Map(S.preds); S.risk = null; S.blendOn = false;
   clearTimeout(S._dnaT); S._dnaT = setTimeout(dnaRefresh, 350);
 }
+/* Ostrożność tam, gdzie prawie nie oceniasz (bardzo stare kino, rzadkie regiony, np. Azja):
+   wysoka prognoza bez Twoich ocen w tej epoce/regionie jest ściągana w stronę Twojej średniej. */
+const eraOf = t => !t.y ? 'x' : t.y < 1960 ? '<60' : t.y < 1980 ? '60-79' : t.y < 1995 ? '80-94' : 'new';
+function supportShrink(real, mu) {
+  const ce = {}, cr = {};
+  for (const s of real) { const e = eraOf(s.t), r = regionOf(s.t) || 'x'; ce[e] = (ce[e] || 0) + 1; cr[r] = (cr[r] || 0) + 1; }
+  const f = (n, k) => n >= k ? 1 : .45 + .55 * n / k;
+  S._shr = new Map();
+  for (const t of S.cat) {
+    const k = f(ce[eraOf(t)] || 0, 25) * f(cr[regionOf(t) || 'x'] || 0, 15);
+    if (k >= .999) continue;
+    S._shr.set(t.id, k);
+    const p = S.preds.get(t.id); if (p > mu) S.preds.set(t.id, mu + (p - mu) * k);
+  }
+}
+const noLatin = t => !/\p{Script=Latin}/u.test(t.t || '') && !/\p{Script=Latin}/u.test(t.ot || '');
 /* 1. wspólna prognoza: po przeliczeniu DNA łączy zwykłą prognozę z szansą na 9–10 i ryzykiem (wagi z walidacji) */
 function dnaRefresh() {
   let D; const t0 = performance.now(); try { D = dnaData(); dbg('dna ' + Math.round(performance.now() - t0) + ' ms'); } catch (e) { console.warn('DNA', e); return; }
@@ -597,6 +614,7 @@ function dnaRefresh() {
   S.risk = D.risk;
   if (D.blend) { for (const id of D.prob.keys()) { const t = S.byId.get(id); if (t && t._blend != null) S.preds.set(id, t._blend); } S.blendOn = true; }
   if (S._refined !== S.model) { S._refined = S.model; const t0 = performance.now(); try { refineModel(D); } catch (e) { console.warn('refine', e); } dbg('refine ' + Math.round(performance.now() - t0) + ' ms ' + JSON.stringify(S.refine)); }
+  if (S._shr && S._shrDone !== S.model) { S._shrDone = S.model; for (const [id, k] of S._shr) { const p = S.preds.get(id), p0 = S.pred0.get(id); if (p != null && p0 != null && p > p0) S.preds.set(id, p0 + (p - p0) * k); } }
   const el = $('#dnaShelf'); if (el) el.outerHTML = dnaShelf();
   if ($('#sheet').hidden && (S.tab === 'rec' || S.tab === 'browse') && (D.blend || S.rank)) { const y = window.scrollY; render(); window.scrollTo(0, y); }
 }
@@ -1430,7 +1448,7 @@ function viewRec() {
     v.innerHTML = `<div class="empty">Potrzebuję co najmniej 15 Twoich ocen dopasowanych do katalogu, żeby nauczyć się Twojego gustu.<br><br>Teraz mam: ${trainingSamples().length}.</div>`;
     return;
   }
-  let items = S.cat.filter(t => passes(t, S.f) && !S.myRatings.has(t.id) && !S.local.hidden[t.id]);
+  let items = S.cat.filter(t => passes(t, S.f) && !S.myRatings.has(t.id) && !S.local.hidden[t.id] && (S.want.has(t.id) || !noLatin(t)));
   items = S.f.sort === 'match' ? byPred(rankRecs(items)) : items.sort(sortFn(S.f.sort));
   if (!items.length) { v.innerHTML = `<div class="empty">Nic nie pasuje do tych filtrów.<br><br><button class="btn" data-reset-quick>Wyczyść filtry</button></div>`; return; }
   const filtered = activeFilterCount() > 0 || S.f.sort !== 'match';
@@ -1450,7 +1468,7 @@ function viewRec() {
     setTimeout(() => logImpressions(used), 0);
     const mineSubs = S.local.subs.length ? items.filter(t => S.local.subs.some(p => (t.pv || {})[p] && 'sfa'.includes(t.pv[p]))) : [];
     shv += shelf('Na Twoich serwisach', pick(mineSubs, 12));
-    shv += shelf('Z Twojej listy „Chcę zobaczyć”', pick(items.filter(t => S.want.has(t.id)).sort((a, b) => (availInfo(a).k === 'mine' ? 0 : 1) - (availInfo(b).k === 'mine' ? 0 : 1)), 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
+    html += shelf('Z Twojej listy „Chcę zobaczyć”', byPred(items.filter(t => S.want.has(t.id))).slice(0, 12), `<button class="linkbtn" data-wantall>cała lista (${S.want.size}) ›</button>`);
     shv += shelf('Twoi krytycy polecają', pick(items.filter(critRecommended).sort((a, b) => (S.preds.get(b.id) + .3 * (critAvg(b) - 7)) - (S.preds.get(a.id) + .3 * (critAvg(a) - 7))), 14));
     shv += shelf('Filmy dla Ciebie', pick(items.filter(t => typ(t) === 'm'), 12));
     shv += shelf('Seriale dla Ciebie', pick(items.filter(t => typ(t) === 't'), 12));
