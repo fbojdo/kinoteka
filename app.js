@@ -439,7 +439,7 @@ function likeResults(ids) {
     const sims = A.map(a => simTo(a, t)), sim = sims.reduce((x, y) => x + y, 0) / sims.length * .6 + Math.min(...sims) * .4;
     if (sim < .12) continue;
     const p = S.preds.get(t.id) ?? 6.5;
-    out.push([sim * 10 + (p - 7) * .45 - famPenalty(t) * .5, sim, t]);
+    out.push([sim * 10 + (p - 7) * .45 - famPenalty(t) * .5 + yearBonus(t) * .5, sim, t]);
   }
   out.sort((a, b) => b[0] - a[0]);
   const top = out.slice(0, 40), mx = top[0]?.[1] || 1;
@@ -935,7 +935,7 @@ function famPenalty(t) {
 }
 function rankRecs(items) {
   const SL = S.local.sl || {}, risk = SL.risk || 0;
-  const score = t => (S.rank?.has(t.id) ? S.rank.get(t.id) + .2 * risk * ((S.unc && S.unc.get(t.id)) || 0) : (S.preds.get(t.id) ?? 0) - .35 * (1 - .4 * risk) * ((S.unc && S.unc.get(t.id)) || 0)) - famPenalty(t) * (1 - .3 * risk) + (t.pop > 30 ? .02 : 0) + sliderAdj(t, SL);
+  const score = t => (S.rank?.has(t.id) ? S.rank.get(t.id) + .2 * risk * ((S.unc && S.unc.get(t.id)) || 0) : (S.preds.get(t.id) ?? 0) - .35 * (1 - .4 * risk) * ((S.unc && S.unc.get(t.id)) || 0)) - famPenalty(t) * (1 - .3 * risk) + (t.pop > 30 ? .02 : 0) + sliderAdj(t, SL) + yearBonus(t);
   const sorted = items.map(t => [score(t), t]).sort((a, b) => b[0] - a[0]);
   const head = sorted.slice(0, 160), rest = sorted.slice(160).map(x => x[1]);
   const chosen = [], used = new Map();
@@ -1343,7 +1343,7 @@ function topScore(t) {   // najwyżej oceniane z uwzględnieniem liczby głosów
 function sortFn(sort) {
   const P = t => S.preds.get(t.id) ?? 0;
   return {
-    match: (a, b) => (P(b) + (b.pop > 30 ? .02 : 0)) - (P(a) + (a.pop > 30 ? .02 : 0)),
+    match: (a, b) => (P(b) + yearBonus(b) + (b.pop > 30 ? .02 : 0)) - (P(a) + yearBonus(a) + (a.pop > 30 ? .02 : 0)),
     fw: (a, b) => (b.fr || 0) - (a.fr || 0),
     imdb: (a, b) => (b.ir || 0) - (a.ir || 0),
     rt: (a, b) => (b.rt ?? -1) - (a.rt ?? -1),
@@ -1473,7 +1473,11 @@ function newSvcRecs(items) {
     .sort((a, b) => (S.preds.get(b.id) - .3 * (S.unc?.get(b.id) || 0)) - (S.preds.get(a.id) - .3 * (S.unc?.get(a.id) || 0)));
 }
 /* kolejność wyświetlania: zawsze od najwyższej prognozy „dla Ciebie” (przy remisie – kolejność modelu) */
-const byPred = arr => arr.map((t, i) => [t, i]).sort((a, b) => ((S.preds.get(b[0].id) ?? -1) - (S.preds.get(a[0].id) ?? -1)) || a[1] - b[1]).map(x => x[0]);
+/* Preferencja świeżości: wolisz oglądać kino po 2010, najchętniej po 2020. Nie zmienia prognozy oceny
+   (liczba na karcie zostaje uczciwa), tylko kolejność i wybór we wszystkich sekcjach. */
+const yearBonus = t => { const y = t.y; if (!y) return -.2; return y >= 2020 ? .6 : y >= 2015 ? .35 : y >= 2010 ? .2 : y >= 2000 ? 0 : y >= 1990 ? -.35 : y >= 1980 ? -.7 : -1; };
+const prio = t => (S.preds.get(t.id) ?? -1) + yearBonus(t);
+const byPred = arr => arr.map((t, i) => [t, i]).sort((a, b) => (prio(b[0]) - prio(a[0])) || a[1] - b[1]).map(x => x[0]);
 const PRED_SORT = new Set(['rec', 'newsvc', 'dna', 'coll', 'like']);
 function shelf(title, items, more) {
   if (!items.length) return '';
@@ -2394,7 +2398,7 @@ function pickCandidates(a) {
     if (a.mood === 'mid' && (hv < -.4 || hv > .5)) continue;
     if (a.where === 'subs' && !subs.some(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]))) continue;
     const votes = Math.log10(1 + (t.iv || (t.tv || 0) * 20));
-    let sc = p - .45 * (S.unc?.get(t.id) || 0) - famPenalty(t);
+    let sc = p - .45 * (S.unc?.get(t.id) || 0) - famPenalty(t) + yearBonus(t);
     if (a.who === 'two') sc += .12 * (votes - 4.5) - (hv > .6 ? .3 : 0);
     if (a.who === 'group') sc += .3 * (votes - 4.5) - (hv > .3 ? .6 : 0) + (quality(t) - 7) * .2;
     if (S.want.has(t.id)) sc += .25;
@@ -3035,7 +3039,7 @@ function dnaCompute() {
     const near = TOPS.map(a => [simTo(a, t), a]).sort((a, b) => b[0] - a[0]).slice(0, 2).map(([, a]) => `${a.t} (${S.myRatings.get(a.id).r})`);
     return [`Szansa na 9–10: ${Math.round(out.prob.get(t.id) * 100)}% · ryzyko rozczarowania ${Math.round(out.risk.get(t.id) * 100)}%`, f && s > .14 ? 'rodzina: ' + f.name : null, hits.length ? 'ma: ' + hits.join(', ') : 'blisko: ' + near.join(', ')].filter(Boolean).join(' · ');
   };
-  out.cand = pool.map(t => [out.prob.get(t.id) * (1 - .25 * famPenalty(t)) - .25 * out.risk.get(t.id) + .02 * ((P0.get(t.id) || 7) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, t]) => (t._dnaWhy = why(t), t));
+  out.cand = pool.map(t => [out.prob.get(t.id) * (1 - .25 * famPenalty(t)) - .25 * out.risk.get(t.id) + .02 * ((P0.get(t.id) || 7) - 7) + .08 * yearBonus(t), t]).sort((a, b) => b[0] - a[0]).slice(0, 60).map(([, t]) => (t._dnaWhy = why(t), t));
   /* rodziny: każda ma własny profil cech (co w niej występuje częściej niż w Twoich ocenach) + podobieństwo do jej tytułów;
      propozycje rozdzielane po kolei między rodziny, tak żeby każda dostała co najmniej 12 */
   const famPool = scorePool.filter(t => !tasteBlocked(t) && !CJK.test(t.t) && (P0.get(t.id) ?? 0) >= 6.8 && !(t.g || []).some(g => NOG.has(g)) && (dnaQ(t) ?? 7) >= 6.6 && (t.iv || t.tv * 20 || 0) >= 1500);
