@@ -92,17 +92,56 @@ async function load() {
   trackFilmwebChanges();
   mergeRatings();
   { const t0 = performance.now(); buildModel(); dbg('buildModel ' + Math.round(performance.now() - t0) + ' ms'); }
+  if (/audit/.test(location.search)) setTimeout(auditModel, 1500);
   render();
   setTimeout(() => { updateBell(); syncNow(true); }, 400);
 }
 
 /* ?dbg w adresie: panel z błędami i czasami obliczeń (diagnostyka) */
 function dbg(m) {
-  if (!/dbg/.test(location.search)) return;
+  if (!/dbg|audit/.test(location.search)) return;
   let el = document.getElementById('dbg'); if (!el) { el = document.createElement('pre'); el.id = 'dbg'; el.style.cssText = 'position:fixed;left:0;right:0;bottom:60px;max-height:40vh;overflow:auto;background:#000c;color:#0f0;font:11px monospace;z-index:99;margin:0;padding:6px;white-space:pre-wrap'; document.body.appendChild(el); }
   el.textContent += m + '\n';
 }
 if (/dbg/.test(location.search)) { window.addEventListener('error', e => dbg('ERR ' + e.message + ' @' + e.lineno)); const cw = console.warn; console.warn = (...a) => { dbg('WARN ' + a.map(x => x && x.stack || String(x)).join(' ')); cw(...a); }; }
+
+/* ?audit – audyt: każdy element modelu wyłączany po kolei, walidacja 5-krotna na Twoich ocenach */
+async function auditModel() {
+  const real = trainingSamples(), n = real.length, F = 5, fold = real.map((_, i) => (i * 7919 + 3) % F);
+  const V = [['obecne', {}], ['bez treści opisów', { noEm: 1 }], ['bez bliźniaków', { noTw: 1 }], ['bez cech seriali', { noTv: 1 }],
+    ['bez słabych sygnałów', { noWeak: 1 }], ['bez limitu widzów+2,6', { noCap: 1 }], ['bez ostrożności epoka/region', { noShr: 1 }],
+    ['ostrożność mocniejsza', { shr: [40, 25] }], ['ostrożność słabsza', { shr: [12, 8] }], ['limit widzów+2,0', { cap: 2 }], ['limit widzów+3,2', { cap: 3.2 }]];
+  dbg(`AUDYT: ${n} ocen, ${F} części. MAE = błąd w pełnych punktach, traf = dokładna ocena, top = Twoje 9–10 w górnych 10%, stare/Azja = średnie zawyżenie`);
+  const res = [];
+  for (const [name, fl] of V) {
+    S.audit = fl; for (const t of S.cat) t._d = null;
+    const P = new Array(n);
+    for (let f = 0; f < F; f++) {
+      await new Promise(r => setTimeout(r, 0));
+      const trn = real.filter((_, i) => fold[i] !== f), mu = trn.reduce((a, s) => a + s.r, 0) / trn.length;
+      const m = train(fl.noWeak ? trn : [...trn, ...weakSamples(mu)]);
+      const ce = {}, cr = {}; for (const s of trn) { ce[eraOf(s.t)] = (ce[eraOf(s.t)] || 0) + 1; const r = regionOf(s.t) || 'x'; cr[r] = (cr[r] || 0) + 1; }
+      const [kE, kR] = fl.shr || [25, 15], g = (c, k) => c >= k ? 1 : .45 + .55 * c / k;
+      real.forEach((s, i) => {
+        if (fold[i] !== f) return;
+        let p = m.predict(s.t).p; const q = quality(s.t);
+        if (q && !fl.noCap) p = Math.min(p, q + (fl.cap || 2.6));
+        p = adjP(s.t, p);
+        if (!fl.noShr && p > mu) p = mu + (p - mu) * g(ce[eraOf(s.t)] || 0, kE) * g(cr[regionOf(s.t) || 'x'] || 0, kR);
+        P[i] = p;
+      });
+    }
+    const y = real.map(s => s.r0 ?? s.r), mae = P.reduce((a, p, i) => a + Math.max(0, Math.abs(p - y[i]) - .5), 0) / n;
+    const hit = P.filter((p, i) => Math.round(p) === y[i]).length / n;
+    const top = P.map((p, i) => [p, y[i]]).sort((a, b) => b[0] - a[0]).slice(0, Math.ceil(n / 10)); const prec = top.filter(x => x[1] >= 9).length / top.length;
+    const bias = sel => { const ix = real.map((s, i) => i).filter(i => sel(real[i].t)); return ix.length ? [ix.reduce((a, i) => a + P[i] - y[i], 0) / ix.length, ix.length] : [0, 0]; };
+    const [bo, no] = bias(t => t.y && t.y < 1970), [ba, na] = bias(t => regionOf(t) === 'asia');
+    res.push({ name, mae, hit, prec, bo, ba });
+    dbg(`${name.padEnd(30)} MAE ${mae.toFixed(3)} · traf ${(hit * 100).toFixed(1)}% · top ${(prec * 100).toFixed(0)}% · stare(${no}) ${bo >= 0 ? '+' : ''}${bo.toFixed(2)} · Azja(${na}) ${ba >= 0 ? '+' : ''}${ba.toFixed(2)}`);
+  }
+  S.audit = null; for (const t of S.cat) t._d = null;
+  S.auditRes = res; dbg('AUDYT gotowy');
+}
 
 /* Historia zmian ocen: {id: [[ocena, data, źródło], ...]} – nic nie ginie przy zmianie */
 function histPush(id, r, date, src) {
@@ -2698,14 +2737,15 @@ function extraDense(t) {
 }
 /* 3. treść: wektory znaczeń opisów (pipeline) – [knn ocen podobnych treściowo, bliżej 9–10 niż ≤6, jest?] + 8 osi treści */
 function contentDense(t) {
+  if (S.audit?.noEm) return Array(11).fill(0);
   const e = t.em, v = t.ev || [];
   return [e ? e[0] : 0, e ? (e[1] - e[2]) * 5 : 0, e ? 1 : 0, ...Array.from({ length: 8 }, (_, i) => (v[i] || 0) / 100)];
 }
 /* 2. bliźniacy: widzowie (MovieLens) najbardziej zgodni z Tobą – ich ocena tytułu i pewność */
-function twinDense(t) { if (t.tw == null) return [0, 0]; const c = Math.min(1, (t.twn || 0) / 15); return [t.tw * c, c]; }
+function twinDense(t) { if (t.tw == null || S.audit?.noTw) return [0, 0]; const c = Math.min(1, (t.twn || 0) / 15); return [t.tw * c, c]; }
 /* 8. seriale: forma sezonów (IMDb/TMDB per sezon), liczba sezonów, zakończony */
 function tvDense(t) {
-  if (typ(t) !== 't') return [0, 0, 0, 0];
+  if (typ(t) !== 't' || S.audit?.noTv) return [0, 0, 0, 0];
   const ss = (t.ss || []).filter(x => x > 0), n = t.seasons || ss.length || 1;
   const trend = ss.length >= 2 ? Math.max(-2, Math.min(2, (ss.at(-1) - ss[0]) / 1.5)) : 0;
   const best = ss.length ? (Math.max(...ss) - 7.8) / .8 : 0;
