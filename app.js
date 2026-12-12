@@ -514,7 +514,7 @@ function ipwW(t) {
 }
 /** Słabe sygnały: „Chcę zobaczyć" (+) i „Nie dla mnie" (−) */
 function weakSamples(mu) {
-  const out = [];
+  const out = [], K = S.weakK ?? 1, ret = () => (K !== 1 && out.forEach(s => s.w *= K), out);
   for (const id of S.want || []) { const t = S.byId.get(id); if (t && !S.myRatings.has(id)) out.push({ t, r: mu + .9, w: .25, id, real: false }); }
   const RW = { heavy: .5, light: .5, theme: .55, creator: .55, genre: .55, later: .1 };
   for (const id of Object.keys(S.local.hidden || {})) {
@@ -532,12 +532,12 @@ function weakSamples(mu) {
     if (S.want.has(id) || S.myRatings.has(id) || S.local.hidden[id]) continue;
     const t = S.byId.get(id); if (t) out.push({ t, r: mu + .3, w: (on[id] || 1) >= 3 ? .1 : .05, id, real: false });
   }
-  return out;
+  return ret();
 }
 
 /* Autostrojenie: wybiera siłę wygładzania gustu i regularyzację pod Twoje dane (3-krotna CV) */
 function autotune(real) {
-  const key = 'v5:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
+  const key = 'v6:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
   const cached = S.local.tune;
   if (cached && cached.key === key) return cached;
   if (real.length < 40) return { key, scale: 1, ridge: 4 };
@@ -582,7 +582,14 @@ function autotune(real) {
   // 3. jak używać treści opisów: wszystko / bez 8 osi / tylko oceny podobnych / wcale – wybór walidacją
   const pe = S.emMode; let bm = 'sim', bmE = 1e9; best.emErr = {};
   for (const md of ['sim', 'all', 'knn', 'none']) { S.emMode = md; for (const t of S.cat) t._d = null; const e = cv(trainingSamples(), best.gb); best.emErr[md] = e; if (e < bmE - (md === 'sim' ? 0 : .003)) { bmE = e; bm = md; } }
-  best.em = bm; S.emMode = pe; for (const t of S.cat) t._d = null;
+  best.em = bm; S.emMode = bm; for (const t of S.cat) t._d = null;
+  // 9. siła słabych sygnałów (chcę zobaczyć / nie dla mnie / ciche) – walidacja z nimi w treningu
+  { const smp = trainingSamples(), mu = smp.reduce((a, x) => a + x.r, 0) / smp.length, pk = S.weakK; best.weakErr = {};
+    for (const k of [1, .5, .2]) { S.weakK = k; const wk = weakSamples(mu); let e = 0;
+      for (let f = 0; f < 3; f++) { const te = smp.filter((_, i) => i % 3 === f), m = train([...smp.filter((_, i) => i % 3 !== f), ...wk], { lambda: lam, ridge: best.ridge, gb: best.gb }); for (const x of te) e += Math.abs(m.predict(x.t).p - x.r); }
+      best.weakErr[k] = e / smp.length; }
+    best.weakK = +Object.entries(best.weakErr).sort((a, b) => a[1] - b[1] || b[0] - a[0])[0][0]; S.weakK = pk; }
+  S.emMode = pe; for (const t of S.cat) t._d = null;
   best.mae3 = be; S.normEra = prevNorm; S.bulkW = pb; S.ipw = pi;
   S.local.tune = best; saveLocal();
   return best;
@@ -593,7 +600,7 @@ function buildModel() {
   HALF = (S.local.tune && S.local.tune.half) || 4;
   S.normEra = !!(S.local.tune && S.local.tune.norm); GB = (S.local.tune && S.local.tune.gb) || 0;
   S.bulkW = (S.local.tune && S.local.tune.bulkW) || 0; S.ipw = !!(S.local.tune && S.local.tune.ipw);
-  S.emMode = (S.local.tune && S.local.tune.em) || 'sim';
+  S.emMode = (S.local.tune && S.local.tune.em) || 'sim'; S.weakK = (S.local.tune && S.local.tune.weakK) ?? 1;
   S._cv = null; S._colFirst = null; for (const t of S.cat) t._d = null;
   let real = trainingSamples();
   S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null; S._uncQ = null; S.rank = null; S.ord = null;
@@ -604,6 +611,7 @@ function buildModel() {
   RIDGE = tune.ridge;
   S.tune = tune;
   GB = tune.gb || 0;
+  S.weakK = tune.weakK ?? 1;
   if ((tune.em || 'sim') !== S.emMode) { S.emMode = tune.em || 'sim'; for (const t of S.cat) t._d = null; real = trainingSamples(); }
   if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra || (tune.bulkW || 0) !== S.bulkW || !!tune.ipw !== S.ipw) { HALF = tune.half || HALF; S.normEra = !!tune.norm; S.bulkW = tune.bulkW || 0; S.ipw = !!tune.ipw; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
@@ -776,6 +784,7 @@ function layersHTML() {
   li.push(`<b>Osobny model seriali</b>: ${T.tvA ? `domieszka ${pc(T.tvA)}, błąd na serialach mniejszy o ${pc(T.tvGain || 0)}` : 'nie poprawia trafności lub za mało ocen seriali'}${nSs ? ` · oceny sezonów dla ${nSs} seriali` : ''}.`);
   li.push(`<b>Oceny wpisane hurtem</b>: ${bulkDates().size ? `${bulkDates().size} takich dni – ${T.bulkW ? 'ważą mniej' : 'ważą normalnie (tak trafniej)'}` : 'brak'}. <b>Korekta popularności</b>: ${T.ipw ? 'włączona' : 'wyłączona (bez zysku)'}.`);
   const imp = Object.values(S.local.imp || {}).filter(x => x[0] >= 6).length;
+  li.push(`<b>Siła słabych sygnałów</b> („Chcę zobaczyć”, „Nie dla mnie”, ciche): ${Math.round((T.weakK ?? 1) * 100)}% – dobrana walidacją.`);
   li.push(`<b>Ciche sygnały</b>: ${Object.keys(S.local.opened || {}).length} otwartych bez oceny, ${imp} wielokrotnie pomijanych.`);
   return `<div class="section-h">Warstwy modelu</div><ul class="reasons">${li.map(x => `<li>${x}</li>`).join('')}</ul>`;
 }
