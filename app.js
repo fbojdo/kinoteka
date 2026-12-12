@@ -1355,6 +1355,7 @@ function cardActs(t, mode) {
   return `<div class="cact" data-cid="${t.id}"><button data-ca="rate">✓ Oceń</button><button data-ca="later">${mode === 'want' ? 'Usuń' : w ? '★ Na liście' : '+ Później'}</button><button data-ca="no" aria-label="Nie dla mnie">✕</button></div>`;
 }
 function list(items, mode, src) {
+  if (PRED_SORT.has(mode)) items = byPred(items);
   const shown = items.slice(0, S.limit), acts = ACT_MODES.has(mode);
   return `<div class="list${acts ? ' wacts' : ''}" data-src="${esc(src || mode || '')}">${shown.map(t => acts ? `<div class="cw">${card(t, mode)}${cardActs(t, mode)}</div>` : card(t, mode)).join('')}</div>` +
     (items.length > S.limit ? `<button class="more" data-more>Pokaż więcej (${items.length - S.limit})</button>` : '');
@@ -1399,8 +1400,12 @@ function newSvcRecs(items) {
   return items.filter(t => (S.preds.get(t.id) ?? 0) >= 7 && newOnServices(t))
     .sort((a, b) => (S.preds.get(b.id) - .3 * (S.unc?.get(b.id) || 0)) - (S.preds.get(a.id) - .3 * (S.unc?.get(a.id) || 0)));
 }
+/* kolejność wyświetlania: zawsze od najwyższej prognozy „dla Ciebie” (przy remisie – kolejność modelu) */
+const byPred = arr => arr.map((t, i) => [t, i]).sort((a, b) => ((S.preds.get(b[0].id) ?? -1) - (S.preds.get(a[0].id) ?? -1)) || a[1] - b[1]).map(x => x[0]);
+const PRED_SORT = new Set(['rec', 'newsvc', 'dna', 'coll', 'like']);
 function shelf(title, items, more) {
   if (!items.length) return '';
+  if (!items.some(t => S.myRatings.has(t.id))) items = byPred(items);
   return `<div class="shelf-blk" data-shelfk="${esc(title)}"><div class="section-h">${esc(title)}${more ? `<small>${more}</small>` : ''}</div><div class="shelf" data-src="${esc(title)}">${items.map(tile).join('')}</div></div>`;
 }
 function hero(t) {
@@ -1426,7 +1431,7 @@ function viewRec() {
     return;
   }
   let items = S.cat.filter(t => passes(t, S.f) && !S.myRatings.has(t.id) && !S.local.hidden[t.id]);
-  items = S.f.sort === 'match' ? rankRecs(items) : items.sort(sortFn(S.f.sort));
+  items = S.f.sort === 'match' ? byPred(rankRecs(items)) : items.sort(sortFn(S.f.sort));
   if (!items.length) { v.innerHTML = `<div class="empty">Nic nie pasuje do tych filtrów.<br><br><button class="btn" data-reset-quick>Wyczyść filtry</button></div>`; return; }
   const filtered = activeFilterCount() > 0 || S.f.sort !== 'match';
   let html = '';
