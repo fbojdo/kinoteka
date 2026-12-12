@@ -537,7 +537,7 @@ function weakSamples(mu) {
 
 /* Autostrojenie: wybiera siłę wygładzania gustu i regularyzację pod Twoje dane (3-krotna CV) */
 function autotune(real) {
-  const key = 'v4:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
+  const key = 'v5:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
   const cached = S.local.tune;
   if (cached && cached.key === key) return cached;
   if (real.length < 40) return { key, scale: 1, ridge: 4 };
@@ -579,6 +579,10 @@ function autotune(real) {
     const j = err.indexOf(Math.min(...err)); if (err[j] < err[0] - .005 * tvs.length) best.tvA = A[j];
     best.tvGain = 1 - err[j] / err[0];
   }
+  // 3. jak używać treści opisów: wszystko / bez 8 osi / tylko oceny podobnych / wcale – wybór walidacją
+  const pe = S.emMode; let bm = 'sim', bmE = 1e9; best.emErr = {};
+  for (const md of ['sim', 'all', 'knn', 'none']) { S.emMode = md; for (const t of S.cat) t._d = null; const e = cv(trainingSamples(), best.gb); best.emErr[md] = e; if (e < bmE - (md === 'sim' ? 0 : .003)) { bmE = e; bm = md; } }
+  best.em = bm; S.emMode = pe; for (const t of S.cat) t._d = null;
   best.mae3 = be; S.normEra = prevNorm; S.bulkW = pb; S.ipw = pi;
   S.local.tune = best; saveLocal();
   return best;
@@ -589,6 +593,7 @@ function buildModel() {
   HALF = (S.local.tune && S.local.tune.half) || 4;
   S.normEra = !!(S.local.tune && S.local.tune.norm); GB = (S.local.tune && S.local.tune.gb) || 0;
   S.bulkW = (S.local.tune && S.local.tune.bulkW) || 0; S.ipw = !!(S.local.tune && S.local.tune.ipw);
+  S.emMode = (S.local.tune && S.local.tune.em) || 'sim';
   S._cv = null; S._colFirst = null; for (const t of S.cat) t._d = null;
   let real = trainingSamples();
   S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null; S._uncQ = null; S.rank = null; S.ord = null;
@@ -599,6 +604,7 @@ function buildModel() {
   RIDGE = tune.ridge;
   S.tune = tune;
   GB = tune.gb || 0;
+  if ((tune.em || 'sim') !== S.emMode) { S.emMode = tune.em || 'sim'; for (const t of S.cat) t._d = null; real = trainingSamples(); }
   if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra || (tune.bulkW || 0) !== S.bulkW || !!tune.ipw !== S.ipw) { HALF = tune.half || HALF; S.normEra = !!tune.norm; S.bulkW = tune.bulkW || 0; S.ipw = !!tune.ipw; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
   const m = train(samples);
@@ -762,7 +768,7 @@ function layersHTML() {
   const I = S.refine || {}, T = S.local.tune || {}, pc = x => Math.round(x * 100) + '%', cat = S.cat;
   const nEm = cat.filter(t => t.em).length, nTw = cat.filter(t => t.tw != null).length, nSs = cat.filter(t => t.ss?.length).length;
   const li = [];
-  li.push(`<b>Treść opisów</b> (wielojęzyczny model językowy): ${nEm ? `${nEm} tytułów z wektorem znaczeń` : 'czeka na najbliższą aktualizację danych'}.`);
+  li.push(`<b>Treść opisów</b> (wielojęzyczny model językowy): ${nEm ? `${nEm} tytułów z wektorem znaczeń · używane: ${{ sim: 'podobieństwo do Twoich ocen', all: 'podobieństwo + osie treści', knn: 'tylko oceny podobnych', none: 'wyłączone (nie pomaga)' }[T.em || 'sim']}` : 'czeka na najbliższą aktualizację danych'}.`);
   li.push(`<b>Bliźniacy</b> – widzowie MovieLens najbardziej zgodni z Tobą: ${nTw ? `ich ocena dla ${nTw} filmów` : 'czeka na aktualizację danych'}.`);
   li.push(`<b>Model porządkowy</b>: ${I.ordHit != null ? `trafia dokładną ocenę w ${pc(I.ordHit)} (zaokrąglenie prognozy: ${pc(I.roundHit)})` : '–'}.`);
   li.push(`<b>Eksperci od rodzin treści</b>: ${I.expK ? (I.expOn ? `włączeni, ${I.expK} rodzin, błąd mniejszy o ${pc(I.expGain)}` : 'nie poprawiają trafności – wyłączeni') : 'potrzebują wektorów treści'}.`);
