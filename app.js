@@ -108,7 +108,7 @@ if (/dbg/.test(location.search)) { window.addEventListener('error', e => dbg('ER
 /* ?audit – audyt: każdy element modelu wyłączany po kolei, walidacja 5-krotna na Twoich ocenach */
 async function auditModel() {
   const real = trainingSamples(), n = real.length, F = 5, fold = real.map((_, i) => (i * 7919 + 3) % F);
-  const V = [['obecne', {}], ['bez treści opisów', { noEm: 1 }], ['bez bliźniaków', { noTw: 1 }], ['bez cech seriali', { noTv: 1 }],
+  const V = /audit=em/.test(location.search) ? [['obecne', {}], ['treść: tylko podobieństwa (bez 8 osi)', { em: 'sim' }], ['treść: tylko oceny podobnych', { em: 'knn' }], ['bez treści opisów', { noEm: 1 }]] : [['obecne', {}], ['bez treści opisów', { noEm: 1 }], ['bez bliźniaków', { noTw: 1 }], ['bez cech seriali', { noTv: 1 }],
     ['bez słabych sygnałów', { noWeak: 1 }], ['bez limitu widzów+2,6', { noCap: 1 }], ['bez ostrożności epoka/region', { noShr: 1 }],
     ['ostrożność mocniejsza', { shr: [40, 25] }], ['ostrożność słabsza', { shr: [12, 8] }], ['limit widzów+2,0', { cap: 2 }], ['limit widzów+3,2', { cap: 3.2 }]];
   dbg(`AUDYT: ${n} ocen, ${F} części. MAE = błąd w pełnych punktach, traf = dokładna ocena, top = Twoje 9–10 w górnych 10%, stare/Azja = średnie zawyżenie`);
@@ -2737,8 +2737,10 @@ function extraDense(t) {
 }
 /* 3. treść: wektory znaczeń opisów (pipeline) – [knn ocen podobnych treściowo, bliżej 9–10 niż ≤6, jest?] + 8 osi treści */
 function contentDense(t) {
-  if (S.audit?.noEm) return Array(11).fill(0);
-  const e = t.em, v = t.ev || [];
+  const A = S.audit || {}, M = A.em ?? S.emMode ?? 'all';
+  if (A.noEm || M === 'none') return Array(11).fill(0);
+  const e = t.em, v = M === 'all' ? t.ev || [] : [];
+  if (M === 'knn') return [e ? e[0] : 0, 0, e ? 1 : 0, ...Array(8).fill(0)];
   return [e ? e[0] : 0, e ? (e[1] - e[2]) * 5 : 0, e ? 1 : 0, ...Array.from({ length: 8 }, (_, i) => (v[i] || 0) / 100)];
 }
 /* 2. bliźniacy: widzowie (MovieLens) najbardziej zgodni z Tobą – ich ocena tytułu i pewność */
