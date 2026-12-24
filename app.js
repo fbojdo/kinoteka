@@ -1509,7 +1509,19 @@ const isKids = t => { const g = t.g || []; return g.includes(10762) || (g.includ
 const isSpecial = t => typ(t) === 'm' && ((t.g || []).includes(10770) || /\b(special|specjal\w*|świąteczn\w*|christmas|dzień doktora)\b/i.test((t.t || '') + ' ' + (t.ot || '')) || (t.len && t.len < 40));
 /* co trafia do rekomendacji: bez bajek dla dzieci, odcinków specjalnych i kina azjatyckiego (kraj lub język) – chyba że jest na liście „Chcę zobaczyć” */
 const NOREC_G = new Set([10763, 10764, 10766, 10767]);   // wiadomości, reality, telenowele, talk-show
-const recOK = t => S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g)));
+/* stand-up: słowa kluczowe TMDB, gatunek Filmwebu albo „Komik: Tytuł” (komedia, a nazwisko przed dwukropkiem jest w obsadzie) */
+const STANDUP_RX = /stand.?up|comedy special|komedia stand/i;
+function isStandup(t) {
+  if (t._su != null) return t._su;
+  const kw = (S.meta || {}).keywords || {}, fg = (S.meta || {}).fwgenres || {};
+  let v = (t.k || []).some(k => STANDUP_RX.test(kw[k] || '')) || (t.fg || []).some(g => STANDUP_RX.test(fg[g] || ''));
+  if (!v && typ(t) === 'm' && (t.g || []).includes(35) && (t.g || []).every(g => g === 35 || g === 99) && (!t.len || t.len <= 100)) {
+    const head = ((t.ot || t.t || '').split(':')[0] || '').trim().toLowerCase();
+    v = /:/.test(t.ot || t.t || '') && (t.a || []).some(a => a.toLowerCase() === head);
+  }
+  return (t._su = v);
+}
+const recOK = t => !isStandup(t) && (S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g))));
 const yearBonus = t => { const y = freshYear(t); if (!y) return -.2; return y >= 2020 ? .6 : y >= 2015 ? .35 : y >= 2010 ? .2 : y >= 2000 ? 0 : y >= 1990 ? -.35 : y >= 1980 ? -.7 : -1; };
 /* 7. seriale: model ma dla nich mniej danych (bliźniacy obejmują tylko filmy), więc w kolejności pomaga ocena widzów Filmwebu/IMDb */
 const tvQ = t => { if (typ(t) !== 't') return 0; const q = quality(t); return q ? .15 * Math.max(-1, Math.min(1.5, q - 7.5)) : 0; };
@@ -1604,7 +1616,7 @@ function viewRec() {
 
 function viewBrowse() {
   const base = S.q.length >= 2 ? search(S.q) : S.cat;
-  const items = base.filter(t => passes(t, S.f, S.q.length >= 2)).sort(sortFn(S.local.bsort || 'top'));
+  const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn(S.local.bsort || 'top'));
   $('#view').innerHTML = `<div class="note">${items.length.toLocaleString('pl')} tytułów</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
