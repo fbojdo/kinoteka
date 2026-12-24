@@ -133,6 +133,35 @@ jobs:
           cp -r index.html app.js style.css sw.js manifest.webmanifest icons data seed _site/
           sed -i "s/__BUILD__/${GITHUB_RUN_ID}/" _site/sw.js _site/index.html
 
+      - name: Oceny z aplikacji (iPhone) – z prywatnego schowka Gist
+        continue-on-error: true
+        env:
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          tok = os.environ.get('GIST_TOKEN') or ''
+          if not tok: print('Brak sekretu GIST_TOKEN – pomijam'); raise SystemExit
+          def get(u):
+              r = urllib.request.Request(u, headers={'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json', 'User-Agent': 'kinoteka'})
+              return json.load(urllib.request.urlopen(r, timeout=30))
+          gs = get('https://api.github.com/gists?per_page=100')
+          g = next((x for x in gs if x.get('description') == 'Kinoteka – synchronizacja (prywatne)' and 'kinoteka.json' in x['files']), None)
+          if not g: print('Brak schowka – telefon jeszcze się nie zsynchronizował'); raise SystemExit
+          f = get(g['url'])['files']['kinoteka.json']
+          if f.get('truncated'):
+              remote = json.load(urllib.request.urlopen(urllib.request.Request(f['raw_url'], headers={'Authorization': 'Bearer ' + tok}), timeout=30))
+          else:
+              remote = json.loads(f.get('content') or '{}')
+          p = '_site/seed/local.json'
+          seed = json.load(open(p)) if os.path.exists(p) else {'id': 'sync', 'local': {}}
+          loc = seed.setdefault('local', {})
+          for k in ('ratings', 'want'):
+              d = loc.setdefault(k, {}); d.update(remote.get(k) or {})
+          json.dump(seed, open(p, 'w'), ensure_ascii=False)
+          print('Oceny z aplikacji:', len(remote.get('ratings') or {}), '· lista:', len(remote.get('want') or {}))
+          PY
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
