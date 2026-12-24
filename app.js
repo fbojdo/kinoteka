@@ -786,7 +786,7 @@ function whyHTML(t, p) {
   const yb = yearBonus(t);
   return `<div class="d-sec"><h3>Dlaczego ${fmt(p)}?</h3><div class="why-base">Punkt wyjścia: Twoja średnia <b>${fmt(S.mu, 1)}</b></div>
     <ul class="whyl">${rows.map(([s, v, l]) => `<li class="${s === '+' ? 'up' : 'dn'}"><b>${v || s}</b><span>${esc(l)}</span></li>`).join('')}</ul>
-    ${Math.abs(yb) >= .2 ? `<div class="why-base">Na listach ${yb > 0 ? 'wyżej' : 'niżej'} (${sg(yb)}), bo ${freshYear(t)} – Twoja preferencja świeżego kina. Liczby to nie zmienia.</div>` : ''}
+    ${Math.abs(yb) >= .2 ? `<div class="why-base">Na listach ${yb > 0 ? 'wyżej' : 'niżej'} (${sg(yb)}), bo ${newSeason(t) ? 'nowy sezon ' + freshYear(t) : freshYear(t)} – Twoja preferencja świeżego kina. Liczby to nie zmienia.</div>` : ''}
     <small style="color:var(--tx2)">Główne czynniki – model łączy kilka warstw, więc to nie jest dokładna suma.</small></div>`;
 }
 function ordHTML(t, p) {
@@ -1439,7 +1439,7 @@ function card(t, mode) {
   const avb = mode === 'want' ? availBadge(t) : '';
   const why = mode === 'crit' ? t._critWhy : mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
-    : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span>${PRED_SORT.has(mode) && yearBonus(t) >= .35 ? `<i class="fresh" title="Wyżej na liście, bo świeży (${freshYear(t)})">świeże</i>` : ''}</div>` : '';
+    : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span>${PRED_SORT.has(mode) ? (newSeason(t) ? `<i class="fresh" title="Wyżej na liście: nowy sezon ${freshYear(t)}">nowy sezon</i>` : (t.y || 0) >= 2020 ? `<i class="fresh" title="Wyżej na liście, bo z ${t.y}">nowe</i>` : '') : ''}</div>` : '';
   return `<button class="card" data-id="${t.id}">
     <div class="poster" ${poster}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">${esc(meta)}</div>
@@ -1501,7 +1501,8 @@ function newSvcRecs(items) {
 /* kolejność wyświetlania: zawsze od najwyższej prognozy „dla Ciebie” (przy remisie – kolejność modelu) */
 /* Preferencja świeżości: wolisz oglądać kino po 2010, najchętniej po 2020. Nie zmienia prognozy oceny
    (liczba na karcie zostaje uczciwa), tylko kolejność i wybór we wszystkich sekcjach. */
-const freshYear = t => { let y = t.y || 0; if (typ(t) === 't' && t.ns) y = Math.max(y, +t.ns.slice(0, 4) || 0); return y; };
+const newSeason = t => typ(t) === 't' && t.ns && +t.ns.slice(0, 4) >= new Date().getFullYear() - 1 && +t.ns.slice(0, 4) > (t.y || 0);   // sezon z tego lub zeszłego roku
+const freshYear = t => newSeason(t) ? +t.ns.slice(0, 4) : (t.y || 0);
 const ASIA_LANG = new Set(['ko', 'ja', 'zh', 'cn', 'th', 'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'id', 'ms', 'vi', 'tl', 'ur']);
 const isAsian = t => regionOf(t) === 'asia' || ASIA_LANG.has(t.lang);
 const isKids = t => { const g = t.g || []; return g.includes(10762) || (g.includes(16) && g.includes(10751)) || (typ(t) === 't' && g.includes(16) && t.len && t.len <= 15); };
