@@ -1560,7 +1560,7 @@ function viewRec() {
     if (top) html += hero(top);
     const tool = (attr, ic, bg, l) => `<button class="tool" ${attr}><i style="background:${bg}">${ic}</i><span>${l}</span></button>`;
     html += `<div class="tools">${tool('data-pick="start"', '?', 'linear-gradient(135deg,#ff375f,#bf5af2)', 'Co dziś?')}${tool('data-dna="cand"', '✦', 'linear-gradient(135deg,#ffd60a,#ff375f)', 'DNA')}${tool('data-like-open', '≈', 'linear-gradient(135deg,#30d158,#64d2ff)', 'Podobne')}${tool('data-quick', '⚡︎', 'linear-gradient(135deg,#5e5ce6,#0a84ff)', 'Dopasuj')}${tool('data-duelskip', '⚔︎', 'linear-gradient(135deg,#ff9f0a,#ff375f)', 'Pojedynki')}${tool('data-fest', '🏆', 'linear-gradient(135deg,#ffd60a,#ff9f0a)', 'Festiwale')}</div>`;
-    const pw = items.filter(t => (S.preds.get(t.id) ?? 0) >= 6.8 && newOnServices(t, 10));
+    const pw = items.filter(t => (S.preds.get(t.id) ?? 0) >= 6.8 && newOnServices(t, 10) && ((t.y || 0) >= new Date().getFullYear() - 1 || newSeason(t)));
     if (pw.length >= 3) html += shelf('Premiery tygodnia', pw.slice(0, 12), '<span>nowości i nowe sezony na Twoich serwisach</span>');
     const pwS = new Set(pw.length >= 3 ? pw.slice(0, 12).map(t => t.id) : []);
     const ns = newSvcRecs(items).filter(t => !pwS.has(t.id));
@@ -3213,7 +3213,9 @@ function dnaShelf() {
   const ok = S._dna && S._dna.model === S.model && S._dna.n === S.myRatings.size;
   if (!ok) return '<div id="dnaShelf"></div>';
   const D = S._dna.v; if (!D || !D.cand.length) return '<div id="dnaShelf"></div>';
-  let docs = 0; const c = D.cand.filter(t => recOK(t) && ((t.y || 0) >= 1990 || S.want.has(t.id)) && !S.myRatings.has(t.id) && !S.local.hidden[t.id] && (!(t.g || []).includes(99) || ++docs <= 3));
+  // kandydaci: najpierw 40 z najwyższą szansą na 9–10, z nich 12 najwyżej po uwzględnieniu świeżości
+  let docs = 0; const c = byPred(D.cand.filter(t => recOK(t) && ((t.y || 0) >= 2000 || S.want.has(t.id)) && !S.myRatings.has(t.id) && !S.local.hidden[t.id]).slice(0, 40))
+    .filter(t => !(t.g || []).includes(99) || ++docs <= 3);
   if (!c.length) return '<div id="dnaShelf"></div>';
   return `<div id="dnaShelf">${shelf('Kandydaci na Twoją 10', c.slice(0, 12), '<button class="linkbtn" data-dna="cand">analiza ›</button>')}</div>`;
 }
