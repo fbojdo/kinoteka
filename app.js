@@ -1508,7 +1508,8 @@ const isAsian = t => regionOf(t) === 'asia' || ASIA_LANG.has(t.lang);
 const isKids = t => { const g = t.g || []; return g.includes(10762) || (g.includes(16) && g.includes(10751)) || (typ(t) === 't' && g.includes(16) && t.len && t.len <= 15); };
 const isSpecial = t => typ(t) === 'm' && ((t.g || []).includes(10770) || /\b(special|specjal\w*|świąteczn\w*|christmas|dzień doktora)\b/i.test((t.t || '') + ' ' + (t.ot || '')) || (t.len && t.len < 40));
 /* co trafia do rekomendacji: bez bajek dla dzieci, odcinków specjalnych i kina azjatyckiego (kraj lub język) – chyba że jest na liście „Chcę zobaczyć” */
-const recOK = t => S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t));
+const NOREC_G = new Set([10763, 10764, 10766, 10767]);   // wiadomości, reality, telenowele, talk-show
+const recOK = t => S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g)));
 const yearBonus = t => { const y = freshYear(t); if (!y) return -.2; return y >= 2020 ? .6 : y >= 2015 ? .35 : y >= 2010 ? .2 : y >= 2000 ? 0 : y >= 1990 ? -.35 : y >= 1980 ? -.7 : -1; };
 /* 7. seriale: model ma dla nich mniej danych (bliźniacy obejmują tylko filmy), więc w kolejności pomaga ocena widzów Filmwebu/IMDb */
 const tvQ = t => { if (typ(t) !== 't') return 0; const q = quality(t); return q ? .15 * Math.max(-1, Math.min(1.5, q - 7.5)) : 0; };
