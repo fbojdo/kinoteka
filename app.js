@@ -1560,7 +1560,7 @@ function viewRec() {
     if (top) html += hero(top);
     const tool = (attr, ic, bg, l) => `<button class="tool" ${attr}><i style="background:${bg}">${ic}</i><span>${l}</span></button>`;
     html += `<div class="tools">${tool('data-pick="start"', '?', 'linear-gradient(135deg,#ff375f,#bf5af2)', 'Co dziś?')}${tool('data-dna="cand"', '✦', 'linear-gradient(135deg,#ffd60a,#ff375f)', 'DNA')}${tool('data-like-open', '≈', 'linear-gradient(135deg,#30d158,#64d2ff)', 'Podobne')}${tool('data-quick', '⚡︎', 'linear-gradient(135deg,#5e5ce6,#0a84ff)', 'Dopasuj')}${tool('data-duelskip', '⚔︎', 'linear-gradient(135deg,#ff9f0a,#ff375f)', 'Pojedynki')}${tool('data-fest', '🏆', 'linear-gradient(135deg,#ffd60a,#ff9f0a)', 'Festiwale')}</div>`;
-    const pw = items.filter(t => (S.preds.get(t.id) ?? 0) >= 6.8 && newOnServices(t, 10) && ((t.y || 0) >= new Date().getFullYear() - 1 || newSeason(t)));
+    const pw = items.filter(t => (S.preds.get(t.id) ?? 0) >= 7.3 && newOnServices(t, 10) && ((t.y || 0) >= new Date().getFullYear() - 1 || newSeason(t)));
     if (pw.length >= 3) html += shelf('Premiery tygodnia', pw.slice(0, 12), '<span>nowości i nowe sezony na Twoich serwisach</span>');
     const pwS = new Set(pw.length >= 3 ? pw.slice(0, 12).map(t => t.id) : []);
     const ns = newSvcRecs(items).filter(t => !pwS.has(t.id));
