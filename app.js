@@ -1247,7 +1247,7 @@ const SPECIAL = {
   y90: ['Kino lat 90.', t => t.y >= 1990 && t.y < 2000],
   anim: ['Animacje', t => (t.g || []).includes(16)],
   animAsia: ['Animacje azjatyckie (anime)', t => (t.g || []).includes(16) && (t.c || []).slice(0, 2).some(c => REGION[c] === 'asia')],
-  romcom: ['Komedie romantyczne', t => (t.g || []).includes(35) && (t.g || []).includes(10749)],
+  romcom: ['Komedie romantyczne', isRomcom],
   superhero: ['Superbohaterowie (Marvel, DC)', t => feats(t).includes('hsuperhero')],
   fantasy: ['Fantasy', t => (t.g || []).includes(14) || feats(t).includes('hfantasy')],
   kids: ['Familijne i dla dzieci', t => (t.g || []).includes(10751) || (t.g || []).includes(10762)],
@@ -1264,6 +1264,15 @@ function tasteLabel(k) {
   if (p === 'g') return genreName(v) || v;
   if (p === 'h') return THEME_NAMES[v] || v;
   return k;
+}
+/* komedia romantyczna = romans jest głównym wątkiem: słowo kluczowe „romantic comedy” albo komedia+romans jako dwa pierwsze gatunki.
+   Czarne komedie i satyry (np. „Zaproszenie” – farsa o małżeństwie w stylu „Rzezi”) nie są komediami romantycznymi. */
+function isRomcom(t) {
+  const g = t.g || []; if (!g.includes(35) || !g.includes(10749)) return false;
+  const kw = (S.meta || {}).keywords || {}, names = (t.k || []).map(k => (kw[k] || '').toLowerCase());
+  if (names.some(n => /dark comedy|black comedy|satire|farce|marriage crisis|dinner party/.test(n))) return false;
+  if (names.some(n => /romantic comedy|rom-com|romcom/.test(n))) return true;
+  const top = g.slice(0, 2); return top.includes(35) && top.includes(10749) && !g.includes(18);
 }
 function ruleMatch(k, t) {
   const p = k[0], v = k.slice(2);
