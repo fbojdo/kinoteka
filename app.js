@@ -27,7 +27,7 @@ const S = {
   f: null,
 };
 const DEFAULT_F = () => ({
-  type: 'all', newSvc: false, awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, awards: [], awardMode: 'win',
+  type: 'all', newSvc: false, awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, wantOnly: false, awards: [], awardMode: 'win',
   minFw: 0, minImdb: 0, minRt: 0, minMc: 0, minVotes: 0, country: '', hideSeen: true, sort: 'match'
 });
 
@@ -1351,6 +1351,7 @@ function seedTaste() {
 
 /* ================================================================== FILTRY */
 function passes(t, f, ignoreSeen) {
+  if (f.wantOnly && !S.want.has(t.id)) return false;
   if (f.type === 'movie' && t.id[0] !== 'm') return false;
   if (f.type === 'tv' && t.id[0] !== 't') return false;
   if (f.genres.length && !f.genres.every(g => (t.g || []).includes(+g))) return false;
@@ -2000,6 +2001,7 @@ function openFilters() {
   <div class="f-group"><h3>Rodzaj</h3><div class="f-chips">${[['all', 'Wszystko'], ['movie', 'Filmy'], ['tv', 'Seriale']].map(([v, l]) => `<button class="chip${f.type === v ? ' on' : ''}" data-set="type:${v}">${l}</button>`).join('')}
     <button class="chip${f.mini ? ' on' : ''}" data-toggle="mini">Miniserial</button></div></div>
   <div class="note" style="margin:0 0 4px">Wszystkie filtry działają razem. W każdej grupie możesz zaznaczyć kilka opcji.</div>
+  <div class="f-group"><h3>Lista</h3><div class="f-chips"><button class="chip${f.wantOnly ? ' on' : ''}" data-toggle="wantOnly">★ Tylko „Chcę obejrzeć” (${S.want.size})</button></div></div>
   <div class="f-group"><h3>Nastrój</h3><div class="f-chips">${[['light', '☀︎ Lekko'], ['mid', '◑ Pośrodku'], ['heavy', '◐ Ciężko']].map(([v, l]) => `<button class="chip${f.moods.includes(v) ? ' on' : ''}" data-arr="moods:${v}">${l}</button>`).join('')}</div></div>
   <div class="f-group"><h3>Okres</h3><div class="f-chips">${Object.entries(PERIODS).filter(([v]) => v !== 'any').map(([v, [l]]) => `<button class="chip${f.periods.includes(v) ? ' on' : ''}" data-arr="periods:${v}">${l}</button>`).join('')}</div></div>
   <div class="f-group"><h3>Czas trwania</h3><div class="f-chips">${Object.entries(LENB).filter(([v]) => v !== 'any').map(([v, l]) => `<button class="chip${f.lens.includes(v) ? ' on' : ''}" data-arr="lens:${v}">${l}</button>`).join('')}</div>
