@@ -767,19 +767,22 @@ function refineModel(D) {
   }
 }
 /* 8. „Dlaczego 8,4?” – główne czynniki prognozy (przybliżenie: model łączy kilka warstw, to nie jest dokładna suma) */
+const pln = (n, a, b, c) => { const m = Math.abs(n) % 100, d = m % 10; return n === 1 ? a : d >= 2 && d <= 4 && (m < 12 || m > 14) ? b : c; };
+const nTyt = n => `${n.toLocaleString('pl')} ${pln(n, 'tytuł', 'tytuły', 'tytułów')}`;
+const nOcen = n => `${n} ${pln(n, 'ocena', 'oceny', 'ocen')}`;
 function whyHTML(t, p) {
   const g = S.reasons.get(t.id); if (!g || !S.model) return '';
   const sg = v => (v >= 0 ? '+' : '−') + fmt(Math.abs(v), 1);
   const rows = [];
-  const fs = g.contrib.filter(([f, a, ct, c]) => c >= 2 && Math.abs(a) > .1 && 'gpdwahcrk'.includes(f[0]) && featLabel(f));
+  const seenL = new Set(), fs = g.contrib.filter(([f, a, ct, c]) => c >= (f[0] === 'k' ? 6 : 2) && Math.abs(a) > .1 && 'gpdwahcrk'.includes(f[0]) && featLabel(f) && !seenL.has(featLabel(f)) && seenL.add(featLabel(f)));
   const pos = fs.filter(x => x[1] > 0).sort((a, b) => b[1] * Math.sqrt(b[3]) - a[1] * Math.sqrt(a[3])).slice(0, 3);
   const neg = fs.filter(x => x[1] < 0).sort((a, b) => a[1] * Math.sqrt(b[3]) - b[1] * Math.sqrt(a[3])).slice(0, 2);
-  for (const [f, a, , c] of pos) rows.push(['+', sg(a), `${featLabel(f)} – takie tytuły oceniasz wyżej niż zwykle (${Math.round(c)} ocen)`]);
+  for (const [f, a, , c] of pos) rows.push(['+', sg(a), `${featLabel(f)} – takie tytuły oceniasz wyżej niż zwykle (${nOcen(Math.round(c))})`]);
   if (t.tw != null && t.twn >= 3) rows.push([t.tw >= 0 ? '+' : '−', sg(t.tw), `${t.twn} osób o guście podobnym do Twojego (MovieLens) ${t.tw >= 0 ? 'oceniło go wyżej' : 'oceniło go niżej'} niż zwykle`]);
   const sims = g.sims.filter(([s]) => s > .15).slice(0, 2).map(([, i]) => S.model.samples[i]).filter(Boolean);
   if (sims.length) { const avg = sims.reduce((a, s) => a + s.r, 0) / sims.length; rows.push([avg >= S.mu ? '+' : '−', '', 'podobny do: ' + sims.map(s => `${s.t.t} (Twoja ${s.r})`).join(', ')]); }
   const ca = critAvg(t); if (ca != null) rows.push([ca >= 7 ? '+' : '−', '', `Twoi krytycy: średnio ${fmt(ca, 1)}/10`]);
-  for (const [f, a, , c] of neg) rows.push(['−', sg(a), `${featLabel(f)} – takie tytuły oceniasz niżej niż zwykle (${Math.round(c)} ocen)`]);
+  for (const [f, a, , c] of neg) rows.push(['−', sg(a), `${featLabel(f)} – takie tytuły oceniasz niżej niż zwykle (${nOcen(Math.round(c))})`]);
   const k = S._shr && S._shr.get(t.id); if (k && k < .97) rows.push(['−', '', `ostrożność: mało Twoich ocen z tej epoki lub regionu – nadwyżka ponad Twoją średnią ścięta o ${Math.round((1 - k) * 100)}%`]);
   const q = quality(t); if (q && p >= q + 2.5) rows.push(['−', '', `limit: najwyżej o 2,6 pkt powyżej ocen widzów (${fmt(q, 1)})`]);
   if (!rows.length) return '';
@@ -903,12 +906,13 @@ function pearson(a, b) {
 }
 
 const fwGenre = id => ((S.meta || {}).fwgenres || {})[id];
+const KW_PL = { 'dark comedy': 'czarna komedia', 'black comedy': 'czarna komedia', 'satire': 'satyra', 'husband wife relationship': 'relacja męża i żony', 'marriage': 'małżeństwo', 'aggressive': 'agresja', 'based on novel or book': 'adaptacja książki', 'based on true story': 'oparty na faktach', 'biography': 'biografia', 'friendship': 'przyjaźń', 'family': 'rodzina', 'father son relationship': 'ojciec i syn', 'mother daughter relationship': 'matka i córka', 'father daughter relationship': 'ojciec i córka', 'mother son relationship': 'matka i syn', 'coming of age': 'dorastanie', 'revenge': 'zemsta', 'murder': 'morderstwo', 'serial killer': 'seryjny morderca', 'investigation': 'śledztwo', 'police': 'policja', 'heist': 'skok', 'politics': 'polityka', 'war': 'wojna', 'world war ii': 'II wojna światowa', 'dystopia': 'dystopia', 'space': 'kosmos', 'time travel': 'podróże w czasie', 'artificial intelligence': 'sztuczna inteligencja', 'superhero': 'superbohater', 'based on comic': 'na podstawie komiksu', 'sequel': 'kontynuacja', 'remake': 'remake', 'sports': 'sport', 'music': 'muzyka', 'romance': 'romans', 'love': 'miłość', 'dramedy': 'komediodramat', 'small town': 'małe miasteczko', 'road trip': 'podróż', 'lawyer': 'prawnik', 'courtroom': 'sala sądowa', 'journalism': 'dziennikarstwo', 'drugs': 'narkotyki', 'drug cartel': 'kartel', 'mafia': 'mafia', 'gangster': 'gangster', 'spy': 'szpieg', 'espionage': 'szpiegostwo', 'survival': 'przetrwanie', 'suspenseful': 'trzymający w napięciu', 'intense': 'intensywny', 'inspirational': 'inspirujący', 'witty': 'dowcipny', 'absurd': 'absurd', 'melancholy': 'melancholia', 'wistful': 'nostalgiczny', 'dinner party': 'kolacja', 'neighbor': 'sąsiedzi', 'miniseries': 'miniserial', 'period drama': 'kostiumowy', 'woman director': 'reżyserka' };
 function featLabel(f) {
   const k = f[0], v = f.slice(1);
   if (k === 'g') return genreName(v) ? 'gatunek ' + genreName(v).toLowerCase() : null;
   if (k === 'p') return fwGenre(v) ? 'gatunek ' + fwGenre(v).toLowerCase() : null;
   if (k === 'h') return 'temat: ' + (THEME_NAMES[v] || v);
-  if (k === 'k') return (S.meta.keywords || {})[v] ? 'motyw „' + S.meta.keywords[v] + '"' : null;
+  if (k === 'k') { const n = (S.meta.keywords || {})[v]; return n ? 'motyw „' + (KW_PL[n] || n) + '"' : null; }
   if (k === 'd') return 'reżyser ' + v;
   if (k === 'w') return 'scenarzysta ' + v;
   if (k === 'a') return v;
@@ -935,7 +939,7 @@ function explain(t, max = 3) {
   }
   const kind = typ(t) === 't' ? 'w serialach' : 'w filmach';
   const pos = g.contrib.filter(([f, a, ct, c]) => a > .12 && c >= 2 && !'lyk'.includes(f[0]))
-    .sort((a, b) => b[1] * Math.sqrt(b[3]) - a[1] * Math.sqrt(a[3])).slice(0, 3).map(([f]) => featLabel(f)).filter(Boolean);
+    .sort((a, b) => b[1] * Math.sqrt(b[3]) - a[1] * Math.sqrt(a[3])).map(([f]) => featLabel(f)).filter((l, i, a) => l && a.indexOf(l) === i).slice(0, 3);
   if (pos.length) out.push(`Lubisz ${kind}: ` + pos.join(', '));
   if (rh.length) out.push('Twój gust: ' + rh.slice(0, 3).join(', '));
   const neg = g.contrib.filter(([f, a, ct, c]) => a < -.35 && c >= 3 && 'gdhrw'.includes(f[0])).sort((a, b) => a[1] - b[1]).slice(0, 1).map(([f]) => featLabel(f));
@@ -1194,13 +1198,16 @@ const G_LIGHT = { 35: 1, 10751: 1, 16: .8, 10402: .7, 10749: .5, 12: .5, 14: .3,
 const G_HEAVY = { 10752: 1, 18: .6, 36: .6, 80: .45, 53: .5, 27: .4, 99: .35, 9648: .3, 10768: .8 };
 const H_HEAVY = { war: 1, psyche: .7, society: .6, faith: .4, truth: .4, politics: .5, law: .3, medicine: .4, crime: .3, history: .3 };
 const H_LIGHT = { love: .5, satire: .3, sport: .3, adventure: .3, art: .2, youth: .2 };
+const FUN_G = new Set([35, 10751, 16, 10402, 10762]);
 function heavinessRaw(t) { return heaviness(t); }
 function heaviness(t) {   // ~ -1 (lekko) … +1 (ciężko)
   if (t._hv != null) return t._hv;
   let l = 0, h = 0;
   for (const g of t.g || []) { l += G_LIGHT[g] || 0; h += G_HEAVY[g] || 0; }
   for (const f of feats(t)) if (f[0] === 'h') { l += H_LIGHT[f.slice(1)] || 0; h += (H_HEAVY[f.slice(1)] || 0) * .6; }
-  t._hv = Math.max(-1, Math.min(1, (h - l) / 1.6));
+  let v = Math.max(-1, Math.min(1, (h - l) / 1.6));
+  const g = t.g || []; if (v < 0 && !g.some(x => FUN_G.has(x))) v = Math.max(v, (t.g || []).includes(18) ? .05 : 0);
+  t._hv = v;
   return t._hv;
 }
 const PERIODS = { any: ['Dowolnie'], new: ['Nowości'], y5: ['Ostatnie 5 lat'], y2000: ['Od 2000'], y90: ['Lata 80–90.'], classic: ['Klasyka (do 1979)'] };
@@ -1327,7 +1334,7 @@ function passes(t, f, ignoreSeen) {
   if (f.type === 'movie' && t.id[0] !== 'm') return false;
   if (f.type === 'tv' && t.id[0] !== 't') return false;
   if (f.genres.length && !f.genres.every(g => (t.g || []).includes(+g))) return false;
-  if (f.moods.length) { const hv = heaviness(t); if (!f.moods.some(m => (m === 'light' && hv <= -.15) || (m === 'heavy' && hv >= .25) || (m === 'mid' && hv > -.35 && hv < .45))) return false; }
+  if (f.moods.length) { const hv = heaviness(t); if (!f.moods.some(m => (m === 'light' && hv <= -.15) || (m === 'heavy' && hv >= .25) || (m === 'mid' && hv > -.15 && hv < .25))) return false; }
   if (f.periods.length && !f.periods.some(p => inPeriod(t, p))) return false;
   if (f.lens.length && !f.lens.some(b => inLen(t, b))) return false;
   if (f.crit.length && !f.crit.some(i => (t.ctop || []).some(([r, v]) => r === +i && v >= 7))) return false;
@@ -1510,7 +1517,7 @@ function newSvcRecs(items) {
 /* kolejność wyświetlania: zawsze od najwyższej prognozy „dla Ciebie” (przy remisie – kolejność modelu) */
 /* Preferencja świeżości: wolisz oglądać kino po 2010, najchętniej po 2020. Nie zmienia prognozy oceny
    (liczba na karcie zostaje uczciwa), tylko kolejność i wybór we wszystkich sekcjach. */
-const newSeason = t => typ(t) === 't' && t.ns && +t.ns.slice(0, 4) >= new Date().getFullYear() - 1 && +t.ns.slice(0, 4) > (t.y || 0);   // sezon z tego lub zeszłego roku
+const newSeason = t => typ(t) === 't' && t.ns && +t.ns.slice(0, 4) >= new Date().getFullYear() - 1 && +t.ns.slice(0, 4) > (t.y || 0) && +t.ns.slice(0, 4) - (t.y || 0) <= 8 && (!t.seasons || t.seasons <= 8);   // sezon z tego lub zeszłego roku
 const freshYear = t => newSeason(t) ? +t.ns.slice(0, 4) : (t.y || 0);
 const ASIA_LANG = new Set(['ko', 'ja', 'zh', 'cn', 'th', 'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'id', 'ms', 'vi', 'tl', 'ur']);
 const isAsian = t => regionOf(t) === 'asia' || ASIA_LANG.has(t.lang);
@@ -1530,7 +1537,13 @@ function isStandup(t) {
   }
   return (t._su = v);
 }
-const recOK = t => !isStandup(t) && (S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g))));
+function isTalk(t) {
+  if (t._tk != null) return t._tk;
+  const kw = (S.meta || {}).keywords || {}, names = (t.k || []).map(k => (kw[k] || '').toLowerCase()).join('|');
+  const g = t.g || [];
+  return t._tk = typ(t) === 't' && (/talk show|web series|youtube|vlog|late.?night|podcast|variety show|game show/.test(names) || (t.len && t.len <= 15 && !g.includes(16) && g.length <= 1));
+}
+const recOK = t => !isStandup(t) && !isTalk(t) && (S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g))));
 const yearBonus = t => { const y = freshYear(t); if (!y) return -.2; return y >= 2020 ? .6 : y >= 2015 ? .35 : y >= 2010 ? .2 : y >= 2000 ? 0 : y >= 1990 ? -.35 : y >= 1980 ? -.7 : -1; };
 /* 7. seriale: model ma dla nich mniej danych (bliźniacy obejmują tylko filmy), więc w kolejności pomaga ocena widzów Filmwebu/IMDb */
 const tvQ = t => { if (typ(t) !== 't') return 0; const q = quality(t); return q ? .15 * Math.max(-1, Math.min(1.5, q - 7.5)) : 0; };
@@ -1616,7 +1629,7 @@ function viewRec() {
   } else {
     const top = items.find(t => t.p || t.bd);
     if (top && S.f.sort === 'match') html += hero(top).replace('Na dziś dla Ciebie', 'Najlepsze dopasowanie');
-    html += `<div class="note">${items.length.toLocaleString('pl')} tytułów pasuje · <button class="linkbtn" data-reset-quick>wyczyść filtry</button></div>`;
+    html += `<div class="note">${nTyt(items.length)} ${pln(items.length, 'pasuje', 'pasują', 'pasuje')} · <button class="linkbtn" data-reset-quick>wyczyść filtry</button></div>`;
   }
   v.innerHTML = html + list(items, 'rec');
   document.getElementById('bootPill')?.remove();
@@ -1626,7 +1639,7 @@ function viewRec() {
 function viewBrowse() {
   const base = S.q.length >= 2 ? search(S.q) : S.cat;
   const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn(S.local.bsort || 'top'));
-  $('#view').innerHTML = `<div class="note">${items.length.toLocaleString('pl')} tytułów</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
+  $('#view').innerHTML = `<div class="note">${nTyt(items.length)}</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
 const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'match', av: '' };
@@ -1754,7 +1767,7 @@ function viewMine() {
     const all = [...S.want].map(id => S.byId.get(id)).filter(Boolean), nm = all.filter(t => availInfo(t).k === 'mine').length;
     const svc = myServices().map(id => [provInfo(id)?.[0] || id, all.filter(t => 'sfa'.includes((t.pv || {})[id] || '-')).length]).filter(([, n]) => n);
     html += `<div class="want-sum"><button data-avq="mine" class="${(S.local.ms || {}).av === 'mine' ? 'on' : ''}"><b>${nm}</b><span>na Twoich serwisach</span></button>${svc.map(([n, c]) => `<div><b>${c}</b><span>${esc(n)}</span></div>`).join('')}<div><b>${all.length}</b><span>na liście</span></div></div>
-      <div class="note">${items.length} tytułów${items.length !== all.length ? ' po filtrach' : ''}. Przy każdym widać, czy obejrzysz go na swoich serwisach.</div>`;
+      <div class="note">${nTyt(items.length)}${items.length !== all.length ? ' po filtrach' : ''}. Przy każdym widać, czy obejrzysz go na swoich serwisach.</div>`;
   } else if (sub === 'hidden') {
     items = Object.keys(S.local.hidden).filter(k => S.local.hidden[k]).map(id => S.byId.get(id)).filter(Boolean);
   } else {
@@ -1906,11 +1919,11 @@ async function openDetail(id) {
   </div>
   ${mine ? nearHTML(t) : ''}
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
-  ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
+  ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t, !!S.reasons.get(t.id)); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
   ${!mine && p != null ? whyHTML(t, p) : ''}
   ${!mine && p != null ? ordHTML(t, p) : ''}
   ${!mine && S._dna?.v?.prob.has(t.id) ? (() => { const D = S._dna.v, pr = D.prob.get(t.id), rk = D.risk.get(t.id); return `<div class="d-sec"><h3>Szanse według Twoich ocen</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%)<br>Ryzyko rozczarowania (6 lub niżej): <b class="${rk > .22 ? 'bad' : ''}">${Math.round(rk * 100)}%</b> (średnio ${Math.round(D.riskBase * 100)}%)${pr >= .2 ? `<br><small style="color:var(--tx2)">Najbliżej: ${esc(D.near(t).join(', '))}</small>` : ''}</p></div>`; })() : ''}
-  ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+  ${reasons.length && !(p != null && S.reasons.get(t.id)) ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
   ${!mine ? nearHTML(t) : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
@@ -1999,7 +2012,7 @@ function openFilters() {
   $('#sheet').hidden = false;
 }
 function yearOpts(sel, now, from) {
-  const ys = [1920, 1950, 1960, 1970, 1980, 1990, 2000, 2005, 2010, 2015, 2018, 2020, 2021, 2022, 2023, 2024, 2025, now - 1, now, 2030];
+  const ys = [...new Set([1920, 1950, 1960, 1970, 1980, 1990, 2000, 2005, 2010, 2015, 2018, 2020, 2021, 2022, 2023, 2024, 2025, now - 1, now, 2030])].sort((a, b) => a - b);
   return [...new Set(ys)].sort((a, b) => a - b).map(y => `<option value="${y}"${y === sel ? ' selected' : ''}>${from ? (y === 1920 ? 'od początku' : 'od ' + y) : (y === 2030 ? 'do dziś' : 'do ' + y)}</option>`).join('');
 }
 
@@ -2541,7 +2554,7 @@ function tasteTimeHTML() {
 }
 
 /* ================================================================== 5. DLACZEGO NIE? */
-function whyNot(t) {
+function whyNot(t, noContrib) {
   const out = [], g = S.reasons.get(t.id);
   for (const [k, lv] of ruleHits(t)) {
     const [p, v] = [k[0], k.slice(2)];
@@ -2549,7 +2562,7 @@ function whyNot(t) {
     if (lv === 'dislike') out.push(`Twoja reguła: nie przepadasz za – ${nm}`);
     if (lv === 'top' && quality(t) < TOP_Q) out.push(`Twoja reguła: ${nm} tylko wybitne – ten ma ${fmt(quality(t))}`);
   }
-  if (g) g.contrib.filter(([f, a, ct, c]) => a < -.15 && c >= 2 && 'gdhrwacy'.includes(f[0])).sort((x, y) => x[1] - y[1]).slice(0, 3)
+  if (g && !noContrib) g.contrib.filter(([f, a, ct, c]) => a < -.15 && c >= 2 && 'gdhrwacy'.includes(f[0])).sort((x, y) => x[1] - y[1]).slice(0, 3)
     .forEach(([f, a]) => { const l = featLabel(f); if (l) out.push(`Zwykle oceniasz niżej niż widzowie: ${l} (${fmt(a, 1)} pkt)`); });
   const q = quality(t); if (q && q < 6.6) out.push(`Widzowie oceniają go przeciętnie (${fmt(q)})`);
   const cs = critSignal(t); if (cs != null && cs < -.4) out.push('Twoi krytycy ocenili go nisko');
@@ -2643,7 +2656,7 @@ function openColl(id) {
   const body = $('#sheet .sheet-body'); body.dataset.id = '';
   const avg = c.seen.length ? c.seen.reduce((a, t) => a + S.myRatings.get(t.id).r, 0) / c.seen.length : null;
   body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 class="sh-t">${esc(c.name)}</h2>
-    <div class="note">${c.recs.length} tytułów z dopasowaniem 7+${c.seen.length ? ` · z tej kolekcji widziałeś ${c.seen.length}, Twoja średnia ${fmt(avg)}` : ''}</div>${list(c.recs.slice(0, 40), 'rec')}`;
+    <div class="note">${nTyt(c.recs.length)} z dopasowaniem 7+${c.seen.length ? ` · z tej kolekcji widziałeś ${c.seen.length}, Twoja średnia ${fmt(avg)}` : ''}</div>${list(c.recs.slice(0, 40), 'rec')}`;
   $('#sheet').hidden = false;
 }
 
@@ -3209,7 +3222,7 @@ function openDna(tab) {
       + `<button class="quick" data-quick style="margin:4px 0 12px"><i>⚡︎</i><div><b>Doprecyzuj DNA</b><span>10 pytań o tytuły, przy których model waha się między 8 a 10</span></div></button>` + list(D.cand.slice(0, 30), 'dna');
   } else if (tb === 'fam') {
     h += `<div class="note">Twoje 9–10 pogrupowane według podobieństwa (gatunek, tematy, twórcy, kraj, epoka, ton). Każda rodzina to inny „rodzaj zachwytu” – pod nią tytuły, które do niej pasują, a których nie znasz.</div>`;
-    for (const f of D.fam) h += `<div class="dna-fam"><div class="section-h" style="margin-top:22px">${esc(f.name)}<small>${f.mem.length} tytułów</small></div><div class="note" style="margin:0 0 8px">${esc(f.sub)}</div>
+    for (const f of D.fam) h += `<div class="dna-fam"><div class="section-h" style="margin-top:22px">${esc(f.name)}<small>${nTyt(f.mem.length)}</small></div><div class="note" style="margin:0 0 8px">${esc(f.sub)}</div>
       <div class="f-chips wrap">${f.mem.slice(0, 10).map(ch).join('')}</div>${f.recs.length ? `<div class="d-sub">Dla tej rodziny · ${f.recs.length}</div>${list(f.recs, 'dna')}` : ''}</div>`;
     if (D.solo.length) h += `<div class="section-h" style="margin-top:22px">Osobne strzały<small>${D.solo.length}</small></div><div class="note" style="margin:0 0 8px">Zachwyty, które nie pasują do żadnej rodziny – tu model ma najmniej podpowiedzi.</div><div class="f-chips wrap">${D.solo.map(ch).join('')}</div>`;
   } else if (tb === 'feat') {
