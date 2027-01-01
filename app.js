@@ -1918,14 +1918,14 @@ async function openDetail(id) {
     ${t.mc != null ? `<div class="d-sc"><span>Metacritic</span><b>${t.mc}</b></div>` : ''}
     ${t.tv ? `<div class="d-sc"><span>TMDB</span><b>${fmt(t.tr)}</b><small>${kfmt(t.tv)}</small></div>` : ''}
   </div>
-  ${mine ? nearHTML(t) : ''}
+  ${mine ? '<div id="nearSlot"></div>' : ''}
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t, !!S.reasons.get(t.id)); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
   ${!mine && p != null ? whyHTML(t, p) : ''}
   ${!mine && p != null ? ordHTML(t, p) : ''}
   ${!mine && S._dna?.v?.prob.has(t.id) ? (() => { const D = S._dna.v, pr = D.prob.get(t.id), rk = D.risk.get(t.id); return `<div class="d-sec"><h3>Szanse według Twoich ocen</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%)<br>Ryzyko rozczarowania (6 lub niżej): <b class="${rk > .22 ? 'bad' : ''}">${Math.round(rk * 100)}%</b> (średnio ${Math.round(D.riskBase * 100)}%)${pr >= .2 ? `<br><small style="color:var(--tx2)">Najbliżej: ${esc(D.near(t).join(', '))}</small>` : ''}</p></div>`; })() : ''}
   ${reasons.length && !(p != null && S.reasons.get(t.id)) ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
-  ${!mine ? nearHTML(t) : ''}
+  ${!mine ? '<div id="nearSlot"></div>' : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
   ${retroHTML(t)}
@@ -1951,6 +1951,7 @@ async function openDetail(id) {
   body.dataset.id = id;
   $('#sheet').hidden = false;
   body.scrollTop = 0;
+  setTimeout(() => { const ns = $('#nearSlot'); if (ns && body.dataset.id === id) ns.outerHTML = nearHTML(t); }, 80);
   try {
     const ov = await getJSON(`data/ov/${+t.id.slice(1) % 32}.json`);
     $('#ov').textContent = ov[t.id] || 'Brak opisu.';
@@ -2308,6 +2309,12 @@ function restoreYesterday() {
 }
 
 /* ------------------------------------------------------------------ zdarzenia */
+function busyPill(txt) {
+  let p = document.getElementById('busyPill');
+  if (!txt) { if (p) p.remove(); return; }
+  if (!p) { p = document.createElement('div'); p.id = 'busyPill'; p.className = 'boot-pill'; document.body.appendChild(p); }
+  p.textContent = txt;
+}
 function setRating(id, r) {
   const prev = S.myRatings.get(id);
   if (prev && !(S.local.rhist || {})[id]) histPush(id, prev.r, prev.date, prev.src);
@@ -2416,7 +2423,7 @@ document.addEventListener('click', e => {
     S.limit = 40; saveLocal(); render(); return;
   }
   const sid = $('#sheet .sheet-body').dataset.id;
-  if (el.dataset.rate) { setRating(sid, +el.dataset.rate); openDetail(sid); return; }
+  if (el.dataset.rate) { const v = +el.dataset.rate; el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); busyPill('Zapisano ' + v + ' – przeliczam…'); setTimeout(() => { const b = $('#sheet .sheet-body'), y = b.scrollTop; setRating(sid, v); openDetail(sid); b.scrollTop = y; busyPill(); }, 60); return; }
   if (el.dataset.want != null) { S.local.want[sid] = !S.want.has(sid); saveLocal(); mergeRatings(); buildModel(); openDetail(sid); return; }
   if (el.dataset.hide != null) { if (S.local.hidden[sid]) { delete S.local.hidden[sid]; delete (S.local.rejects || {})[sid]; saveLocal(); closeSheet(); buildModel(); render(); } else openReasons(sid); return; }
   if (el.dataset.set) { const i = el.dataset.set.indexOf(':'), k = el.dataset.set.slice(0, i), v = el.dataset.set.slice(i + 1); S.f[k] = k === 'minVotes' ? +v : v; saveLocal(); openFilters(); return; }
