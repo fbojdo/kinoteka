@@ -33,6 +33,9 @@ const DEFAULT_F = () => ({
 
 function loadLocal() {
   try { Object.assign(S.local, JSON.parse(localStorage.getItem(LS_KEY) || '{}')); } catch (e) { /* tryb prywatny */ }
+  const before = (localStorage.getItem(LS_KEY) || '').length;
+  dedupeLocal(S.local);
+  try { if (JSON.stringify(S.local).length < before * .8) persistLocal(); } catch (e) { /* brak */ }
   S.f = Object.assign(DEFAULT_F(), S.local.filters || {});
   backupDaily();
   for (const k of ['moods', 'periods', 'lens', 'themes', 'crit', 'regions', 'provs', 'genres', 'awards']) if (!Array.isArray(S.f[k])) S.f[k] = [];
@@ -2250,6 +2253,16 @@ function exportBackup() {
   const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click();
 }
 /* Łączy dwie wersje danych (np. Safari + ikona na ekranie głównym) – nic nie ginie */
+/* Listy (pojedynki, zdarzenia) mają elementy-tablice/obiekty: Set ich nie odróżnia, więc scalanie je podwajało.
+   Usuwa duplikaty po treści i przycina do rozsądnych rozmiarów. */
+const uniqList = a => { const seen = new Set(), out = []; for (const x of a || []) { const k = typeof x === 'object' ? JSON.stringify(x) : String(x); if (!seen.has(k)) { seen.add(k); out.push(x); } } return out; };
+function dedupeLocal(L) {
+  if (!L) return L;
+  for (const [k, v] of Object.entries(L)) if (Array.isArray(v)) L[k] = uniqList(v);
+  if (Array.isArray(L.duels)) { const m = new Map(); for (const d of L.duels) m.set([d[0], d[1]].sort().join('|'), d); L.duels = [...m.values()].slice(-3000); }
+  if (Array.isArray(L.wantEv)) L.wantEv = L.wantEv.slice(-2000);
+  return L;
+}
 function mergeLocal(cur, L) {
   const out = JSON.parse(JSON.stringify(cur));
   const R = out.ratings = out.ratings || {};
@@ -2261,11 +2274,11 @@ function mergeLocal(cur, L) {
   }
   for (const [k, v] of Object.entries(L)) {
     if (k === 'ratings' || k === 'rhist' || k === 'filters' || k === 'tune') continue;
-    if (Array.isArray(v)) out[k] = [...new Set([...(out[k] || []), ...v])];
+    if (Array.isArray(v)) out[k] = uniqList([...(out[k] || []), ...v]);
     else if (v && typeof v === 'object') out[k] = Object.assign({}, v, out[k] || {});
     else if (out[k] == null) out[k] = v;
   }
-  return out;
+  return dedupeLocal(out);
 }
 const IN_SAFARI = /iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.standalone || matchMedia('(display-mode: standalone)').matches);
 const safariNote = () => IN_SAFARI ? `<div class="warn">Otwarte w Safari – oceny zapisane tutaj <b>nie trafią</b> do Kinoteki z ikony na ekranie głównym (iPhone trzyma ich dane osobno). Oceniaj w aplikacji z ikony albo przenieś dane: Moje → Kopia.</div>` : '';
