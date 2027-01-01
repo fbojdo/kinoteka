@@ -175,6 +175,7 @@ function mergeRatings() {
   applyFwImport();
   S.want = new Set([...(S.me.want || []).filter(w => w.id).map(w => w.id), ...Object.keys(S.local.want).filter(k => S.local.want[k])]);
   for (const k of Object.keys(S.local.want)) if (S.local.want[k] === false) S.want.delete(k);
+  for (const id of [...S.want]) if (S.myRatings.has(id)) S.want.delete(id);   // ocenione znika z „Chcę obejrzeć”
 }
 
 /* ================================================================== MODEL
@@ -2312,7 +2313,7 @@ function setRating(id, r) {
   if (prev && !(S.local.rhist || {})[id]) histPush(id, prev.r, prev.date, prev.src);
   histPush(id, r, today(), 'app');
   S.local.ratings[id] = { r, date: today() };
-  delete S.local.hidden[id];
+  delete S.local.hidden[id]; delete S.local.want[id];
   saveLocal(); mergeRatings(); buildModel();
 }
 
