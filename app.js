@@ -1904,12 +1904,14 @@ async function openDetail(id) {
     ${t.mc != null ? `<div class="d-sc"><span>Metacritic</span><b>${t.mc}</b></div>` : ''}
     ${t.tv ? `<div class="d-sc"><span>TMDB</span><b>${fmt(t.tr)}</b><small>${kfmt(t.tv)}</small></div>` : ''}
   </div>
+  ${mine ? nearHTML(t) : ''}
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
   ${!mine && p != null ? whyHTML(t, p) : ''}
   ${!mine && p != null ? ordHTML(t, p) : ''}
   ${!mine && S._dna?.v?.prob.has(t.id) ? (() => { const D = S._dna.v, pr = D.prob.get(t.id), rk = D.risk.get(t.id); return `<div class="d-sec"><h3>Szanse według Twoich ocen</h3><p>Szansa na Twoje 9–10: <b>${Math.round(pr * 100)}%</b> (średnio ${Math.round(D.base * 100)}%)<br>Ryzyko rozczarowania (6 lub niżej): <b class="${rk > .22 ? 'bad' : ''}">${Math.round(rk * 100)}%</b> (średnio ${Math.round(D.riskBase * 100)}%)${pr >= .2 ? `<br><small style="color:var(--tx2)">Najbliżej: ${esc(D.near(t).join(', '))}</small>` : ''}</p></div>`; })() : ''}
   ${reasons.length ? `<div class="d-sec"><h3>${p != null && p < 6.8 ? 'Co przemawia za' : 'Dlaczego dla Ciebie'}</h3><ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+  ${!mine ? nearHTML(t) : ''}
   <div class="d-sec"><h3>Opis</h3><p id="ov">…</p></div>
   ${t.d?.length ? `<div class="d-sec"><h3>${t.id[0] === 't' ? 'Twórcy' : 'Reżyseria'}</h3><p>${esc(t.d.join(', '))}</p></div>` : ''}
   ${retroHTML(t)}
@@ -1926,7 +1928,6 @@ async function openDetail(id) {
     <button class="btn${S.want.has(id) ? ' on' : ''}" data-want>${S.want.has(id) ? '✓ Chcę zobaczyć' : '+ Chcę zobaczyć'}</button>
     <button class="btn" data-hide>${S.local.hidden[id] ? 'Przywróć' : 'Nie dla mnie'}</button>
   </div>
-  <div class="btn-row" style="margin-top:8px"><button class="btn" data-like-from="${id}">≈ Więcej takich jak ten</button></div>
   <div class="d-sec links">
     <a href="${t.fw ? `https://www.filmweb.pl/${t.id[0] === 't' ? 'serial' : 'film'}/x-${t.y || 0}-${t.fw}` : `https://www.filmweb.pl/search#/?query=${encodeURIComponent(t.ot || t.t)}`}" target="_blank" rel="noopener">Filmweb</a>
     ${t.imdb ? `<a href="https://www.imdb.com/title/${t.imdb}/" target="_blank" rel="noopener">IMDb</a>` : ''}
@@ -2560,6 +2561,13 @@ function whyNot(t) {
 
 /* ================================================================== 6. RETROSPEKTYWY TWÓRCÓW */
 function byDirector(name) { return S.cat.filter(t => (t.d || []).includes(name)); }
+function nearHTML(t) {
+  const res = likeResults([t.id]).filter(x => recOK(x) && x.id !== t.id).slice(0, 10);
+  if (!res.length) return '';
+  return `<div class="d-sec"><h3>10 najbliższych – do obejrzenia</h3><p style="color:var(--tx2);margin:0 0 6px">Najbardziej podobne do „${esc(t.t)}”, których jeszcze nie widziałeś</p>
+    <table class="mini">${res.map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''} · ${x._like}% podobne</small></td><td>dla Ciebie <b>${fmt(S.preds.get(x.id))}</b></td></tr>`).join('')}</table>
+    <div class="btn-row" style="margin-top:8px"><button class="btn" data-like-from="${t.id}">≈ Pokaż więcej (40)</button></div></div>`;
+}
 function retroHTML(t) {
   const d = (t.d || [])[0]; if (!d) return '';
   const all = byDirector(d).filter(x => x.id !== t.id); if (!all.length) return '';
