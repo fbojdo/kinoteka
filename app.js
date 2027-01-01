@@ -2736,7 +2736,12 @@ function syncCfg() { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || '
 function syncSave(c) { try { c ? localStorage.setItem(SYNC_KEY, JSON.stringify(c)) : localStorage.removeItem(SYNC_KEY); } catch (e) { /* brak */ } }
 async function gh(path, opt = {}) {
   const c = syncCfg();
-  const r = await fetch('https://api.github.com' + path, { ...opt, headers: { Authorization: 'Bearer ' + c.token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' } });
+  let r, err;
+  for (let i = 0; i < 3; i++) {   // iPhone potrafi zgubić połączenie („Load failed”) – ponów
+    try { r = await fetch('https://api.github.com' + path, { ...opt, cache: 'no-store', headers: { Authorization: 'Bearer ' + c.token, Accept: 'application/vnd.github+json', ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } }); break; }
+    catch (e) { err = e; await new Promise(res => setTimeout(res, 800 * (i + 1))); }
+  }
+  if (!r) throw new Error(navigator.onLine === false ? 'brak internetu' : 'sieć (' + (err && err.message || 'Load failed') + ')');
   if (!r.ok) throw new Error(r.status);
   return r.status === 204 ? null : r.json();
 }
@@ -2766,7 +2771,9 @@ async function syncNow(silent) {
     if (!silent) alert(c.err === '401' ? 'Token nie działa – wklej nowy.' : 'Synchronizacja nie powiodła się (' + c.err + '). Spróbuję ponownie później.');
   } finally { syncBusy = false; }
 }
-function syncSoon() { if (!syncCfg()) return; clearTimeout(syncT); syncT = setTimeout(() => syncNow(true), 4000); }
+function syncSoon() { if (!syncCfg()) return; clearTimeout(syncT); syncT = setTimeout(() => { syncT = null; syncNow(true); }, 1500); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && syncT) { clearTimeout(syncT); syncT = null; syncNow(true); } else if (document.visibilityState === 'visible' && syncCfg()?.err) syncNow(true); });
+window.addEventListener('online', () => { if (syncCfg()?.err) syncNow(true); });
 function syncHTML() {
   const c = syncCfg();
   return `<div class="section-h">Synchronizacja między urządzeniami</div>
