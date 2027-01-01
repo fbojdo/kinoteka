@@ -1421,7 +1421,7 @@ function render() {
 
 function renderChips() {
   const el = $('#chips');
-  if (S.tab === 'rec' || S.tab === 'mine' || S.tab === 'stats' || S.tab === 'profile') { el.innerHTML = ''; return; }   // Dla Ciebie: filtry tylko pod przyciskiem Filtry
+  if (true) { el.innerHTML = ''; el.style.display = 'none'; return; }   // szybkie filtry usunięte – wszystko pod przyciskiem Filtry
   const f = S.f;
   const chips = [
     ['type:all', 'Wszystko', f.type === 'all'], ['type:movie', 'Filmy', f.type === 'movie'], ['type:tv', 'Seriale', f.type === 'tv'],
