@@ -2562,7 +2562,14 @@ function whyNot(t) {
 /* ================================================================== 6. RETROSPEKTYWY TWÓRCÓW */
 function byDirector(name) { return S.cat.filter(t => (t.d || []).includes(name)); }
 function nearHTML(t) {
-  const res = likeResults([t.id]).filter(x => recOK(x) && x.id !== t.id).slice(0, 10);
+  const c = [];
+  for (const x of S.cat) {
+    if (x.id === t.id || S.myRatings.has(x.id) || S.local.hidden[x.id] || tasteBlocked(x) || !recOK(x)) continue;
+    const sim = simTo(t, x); if (sim < .15) continue;
+    c.push([sim + ((S.preds.get(x.id) ?? 6.5) - 7) * .012 + yearBonus(x) * .01, sim, x]);
+  }
+  c.sort((a, b) => b[0] - a[0]);
+  const mx = c[0]?.[1] || 1, res = c.slice(0, 10).map(([, sim, x]) => (x._like = Math.round(sim / mx * 100), x));
   if (!res.length) return '';
   return `<div class="d-sec"><h3>10 najbliższych – do obejrzenia</h3><p style="color:var(--tx2);margin:0 0 6px">Najbardziej podobne do „${esc(t.t)}”, których jeszcze nie widziałeś</p>
     <table class="mini">${res.map(x => `<tr class="row-link" data-id="${x.id}"><td>${esc(x.t)} <small style="color:var(--tx2)">${x.y || ''} · ${x._like}% podobne</small></td><td>dla Ciebie <b>${fmt(S.preds.get(x.id))}</b></td></tr>`).join('')}</table>
