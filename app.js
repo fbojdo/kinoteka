@@ -38,11 +38,23 @@ function loadLocal() {
   for (const k of ['moods', 'periods', 'lens', 'themes', 'crit', 'regions', 'provs', 'genres', 'awards']) if (!Array.isArray(S.f[k])) S.f[k] = [];
 }
 let saveT;
+function persistLocal() {   // zapis z awaryjnym zwalnianiem miejsca – nigdy po cichu
+  const put = () => localStorage.setItem(LS_KEY, JSON.stringify(S.local));
+  try { put(); return true; } catch (e) { /* brak miejsca – zwalniam */ }
+  try { localStorage.removeItem('kt_home'); put(); return true; } catch (e) { /* dalej */ }
+  try {
+    const keep = Object.entries(S.local.predlog || {}).filter(([id]) => S.want.has(id)).concat(Object.entries(S.local.predlog || {}).sort((a, b) => b[1][0] - a[1][0]).slice(0, 800));
+    S.local.predlog = Object.fromEntries(keep); S.local.opened = {}; put(); return true;
+  } catch (e) { /* dalej */ }
+  try { for (const k of Object.keys(localStorage)) if (k !== LS_KEY && k !== 'kinoteka.sync') localStorage.removeItem(k); put(); return true; } catch (e) { /* dalej */ }
+  if (typeof busyPill === 'function') { busyPill('⚠︎ Brak miejsca w pamięci telefonu – ocena NIE została zapisana'); setTimeout(() => busyPill(), 6000); }
+  return false;
+}
 function saveLocal() {
   clearTimeout(saveT);
   saveT = setTimeout(() => {
     S.local.filters = S.f;
-    try { localStorage.setItem(LS_KEY, JSON.stringify(S.local)); } catch (e) { /* pełny */ }
+    persistLocal();
     if (typeof syncSoon === 'function') syncSoon();
   }, 150);
 }
@@ -1632,7 +1644,7 @@ function viewRec() {
   }
   v.innerHTML = html + list(items, 'rec');
   document.getElementById('bootPill')?.remove();
-  if (!filtered) setTimeout(() => { try { localStorage.setItem('kt_home', v.innerHTML); } catch (e) { /* pełna pamięć */ } }, 1500);
+  if (!filtered) setTimeout(() => { try { if (v.innerHTML.length < 250000) localStorage.setItem('kt_home', v.innerHTML); else localStorage.removeItem('kt_home'); } catch (e) { try { localStorage.removeItem('kt_home'); } catch (e2) { /* brak */ } } }, 1500);
 }
 
 function viewBrowse() {
@@ -2319,7 +2331,7 @@ function setRating(id, r) {
   histPush(id, r, today(), 'app');
   S.local.ratings[id] = { r, date: today() };
   delete S.local.hidden[id]; delete S.local.want[id];
-  saveLocal(); mergeRatings(); buildModel();
+  persistLocal(); saveLocal(); mergeRatings(); buildModel();
 }
 
 document.addEventListener('click', e => {
