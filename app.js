@@ -1189,9 +1189,7 @@ function viewProfile() {
   ${axis('Forma', 'filmy', 'seriale', P.tvShare * 1.6)}</div>
   <div class="section-h">Co mówią o Tobie Twoje wybory</div>
   <div class="arch"><ul class="reasons">${traits.map(t => `<li>${t}</li>`).join('')}</ul></div>
-  ${drift.length ? `<div class="note">Zmiana w ostatnich 2 latach: ${drift.join('; ')}.</div>` : ''}
-  <button class="quick" data-dna="fam" style="margin-top:14px"><i style="background:linear-gradient(135deg,#ffd60a,#ff375f)">✦</i><div><b>DNA Twoich arcydzieł</b><span>Rodziny, wyróżniki i liczby Twoich ocen 9–10</span></div></button>
-  <button class="quick" data-prof="gust" style="margin-top:8px"><i style="background:linear-gradient(135deg,#30d158,#0a84ff)">♥</i><div><b>Mój gust</b><span>${Object.values(S.local.taste || {}).filter(Boolean).length} reguł i to, czego model nauczył się z Twoich ocen</span></div></button>`;
+  ${drift.length ? `<div class="note">Zmiana w ostatnich 2 latach: ${drift.join('; ')}.</div>` : ''}`;
 }
 
 /* ================================================================== NASTRÓJ: lekko ↔ ciężko */
