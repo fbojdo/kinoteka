@@ -47,7 +47,13 @@ function persistLocal() {   // zapis z awaryjnym zwalnianiem miejsca – nigdy p
     S.local.predlog = Object.fromEntries(keep); S.local.opened = {}; put(); return true;
   } catch (e) { /* dalej */ }
   try { for (const k of Object.keys(localStorage)) if (k !== LS_KEY && k !== 'kinoteka.sync') localStorage.removeItem(k); put(); return true; } catch (e) { /* dalej */ }
-  if (typeof busyPill === 'function') { busyPill('⚠︎ Brak miejsca w pamięci telefonu – ocena NIE została zapisana'); setTimeout(() => busyPill(), 6000); }
+  try { S.local.predlog = {}; S.local.imp = {}; S.local.opened = {}; S.local.openN = {}; S.local.srcLog = {}; put(); return true; } catch (e) { /* dalej */ }
+  let err = '';
+  try { localStorage.setItem('kt_probe', 'x'); localStorage.removeItem('kt_probe'); } catch (e) { err = 'nawet 1 bajt się nie mieści – pamięć telefonu jest pełna'; }
+  const kb = Math.round(JSON.stringify(S.local).length / 1024);
+  const big = Object.entries(S.local).map(([k, v]) => [k, JSON.stringify(v || '').length]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => k + ' ' + Math.round(n / 1024) + 'KB').join(', ');
+  S.storeErr = `dane ${kb} KB (największe: ${big})${err ? ' · ' + err : ''}`;
+  if (typeof busyPill === 'function') { busyPill('⚠︎ Ocena NIE zapisana: ' + S.storeErr); setTimeout(() => busyPill(), 15000); }
   return false;
 }
 function saveLocal() {
