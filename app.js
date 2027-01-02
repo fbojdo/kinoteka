@@ -138,6 +138,7 @@ async function load() {
   { const t0 = performance.now(); buildModel(); dbg('buildModel ' + Math.round(performance.now() - t0) + ' ms'); }
   if (/audit/.test(location.search)) setTimeout(auditModel, 1500);
   render();
+  { const m = location.hash.match(/^#t=([mt]\d+)/); if (m && S.byId.has(m[1])) setTimeout(() => { openDetail(m[1]); history.replaceState(null, '', location.pathname + location.search); }, 300); }
   setTimeout(() => { updateBell(); syncNow(true); }, 400);
 }
 
@@ -294,6 +295,11 @@ function regionOf(t) {
 }
 
 /* cechy tytułu (bez typu); typ film/serial obsługiwany osobno */
+const BILL = [1, 1, .8, .6, .5];
+function fwt(t, f) {   // 4. waga roli: pierwszy plan liczy się bardziej niż epizod (tylko gdy walidacja to potwierdza)
+  if (!S.billW || f[0] !== 'a') return 1;
+  const i = (t.a || []).indexOf(f.slice(1)); return i < 0 ? 1 : BILL[i] ?? .5;
+}
 function feats(t) {
   if (t._f) return t._f;
   const f = new Set();
@@ -377,7 +383,7 @@ function train(samples, opt = {}) {
   samples.forEach((s, i) => {
     const ty = typ(s.t);
     for (const f of feats(s.t)) {
-      const wf = s.ag ? (s.ag.has(f[0]) ? 2.2 : .7) : 1;   // „Co zdecydowało?” – wskazane grupy cech uczą mocniej
+      const wf = (s.ag ? (s.ag.has(f[0]) ? 2.2 : .7) : 1) * fwt(s.t, f);   // „Co zdecydowało?” – wskazane grupy cech uczą mocniej; aktor wg roli
       add(f, e[i] * W[i] * wf, W[i] * wf); add(ty + '|' + f, e[i] * W[i] * wf, W[i] * wf);
       if (s.real !== false) { let p = post.get(f); if (!p) post.set(f, p = []); p.push(i); }
     }
@@ -399,7 +405,7 @@ function train(samples, opt = {}) {
       const g = f[0], L = lam[g];
       const shared = s / (c + L);
       const a = (st + TYPE_POOL * shared) / (ct + TYPE_POOL + L * .5);   // gust dla tego typu, ściągany do wspólnego
-      gs[g][0] += a; gs[g][1] += 1;
+      const bw = fwt(t, f); gs[g][0] += a * bw; gs[g][1] += bw;
       contrib.push([f, a, ct, c]);
     }
     // kNN – ważone podobieństwo Jaccarda (+ premia za ten sam typ)
@@ -475,6 +481,11 @@ function simTo(a, t) {
   const tone = 1 - Math.abs(heaviness(a) - heaviness(t)) / 2;
   const era = a.y && t.y ? Math.max(0, 1 - Math.abs(a.y - t.y) / 40) : .5;
   return jac * .7 + tone * .2 + era * .1;
+}
+function likeCached(id) {
+  const k = id + ':' + S.preds.size + ':' + S.myRatings.size; S._likeC = S._likeC || {};
+  if (!S._likeC[k]) { if (Object.keys(S._likeC).length > 20) S._likeC = {}; S._likeC[k] = likeResults([id]); }
+  return S._likeC[k];
 }
 function likeResults(ids) {
   const A = ids.map(i => S.byId.get(i)).filter(Boolean); if (!A.length) return [];
@@ -582,7 +593,7 @@ function weakSamples(mu) {
 
 /* Autostrojenie: wybiera siłę wygładzania gustu i regularyzację pod Twoje dane (3-krotna CV) */
 function autotune(real) {
-  const key = 'v6:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
+  const key = 'v7:' + Math.floor(real.length / 10) + ':' + Math.floor(Object.keys(S.local.hidden || {}).length / 10) + ':' + Object.keys(S.local.decl || {}).length + ':' + Object.keys(S.local.taste || {}).length;
   const cached = S.local.tune;
   if (cached && cached.key === key) return cached;
   if (real.length < 40) return { key, scale: 1, ridge: 4 };
@@ -635,6 +646,8 @@ function autotune(real) {
       best.weakErr[k] = e / smp.length; }
     best.weakK = +Object.entries(best.weakErr).sort((a, b) => a[1] - b[1] || b[0] - a[0])[0][0]; S.weakK = pk; }
   S.emMode = pe; for (const t of S.cat) t._d = null;
+  // 4. waga aktorów wg kolejności w obsadzie – zostaje, jeśli poprawia trafność
+  { const pb2 = S.billW; S.billW = false; const e0 = cv(trainingSamples(), best.gb); S.billW = true; const e1 = cv(trainingSamples(), best.gb); best.billW = e1 < e0 - .002; best.billErr = [+e0.toFixed(3), +e1.toFixed(3)]; S.billW = pb2; }
   best.mae3 = be; S.normEra = prevNorm; S.bulkW = pb; S.ipw = pi;
   S.local.tune = best; saveLocal();
   return best;
@@ -645,7 +658,7 @@ function buildModel() {
   HALF = (S.local.tune && S.local.tune.half) || 4;
   S.normEra = !!(S.local.tune && S.local.tune.norm); GB = (S.local.tune && S.local.tune.gb) || 0;
   S.bulkW = (S.local.tune && S.local.tune.bulkW) || 0; S.ipw = !!(S.local.tune && S.local.tune.ipw);
-  S.emMode = (S.local.tune && S.local.tune.em) || 'sim'; S.weakK = (S.local.tune && S.local.tune.weakK) ?? 1;
+  S.emMode = (S.local.tune && S.local.tune.em) || 'sim'; S.weakK = (S.local.tune && S.local.tune.weakK) ?? 1; S.billW = !!(S.local.tune && S.local.tune.billW);
   S._cv = null; S._colFirst = null; for (const t of S.cat) t._d = null;
   let real = trainingSamples();
   S.preds.clear(); S.reasons.clear(); S.unc = new Map(); S._fam = null; S._uncQ = null; S.rank = null; S.ord = null;
@@ -656,7 +669,7 @@ function buildModel() {
   RIDGE = tune.ridge;
   S.tune = tune;
   GB = tune.gb || 0;
-  S.weakK = tune.weakK ?? 1;
+  S.weakK = tune.weakK ?? 1; S.billW = !!tune.billW;
   if ((tune.em || 'sim') !== S.emMode) { S.emMode = tune.em || 'sim'; for (const t of S.cat) t._d = null; real = trainingSamples(); }
   if ((tune.half && tune.half !== HALF) || !!tune.norm !== S.normEra || (tune.bulkW || 0) !== S.bulkW || !!tune.ipw !== S.ipw) { HALF = tune.half || HALF; S.normEra = !!tune.norm; S.bulkW = tune.bulkW || 0; S.ipw = !!tune.ipw; real = trainingSamples(); }
   const samples = [...real, ...weakSamples(mu)];
@@ -773,6 +786,12 @@ function refineModel(D) {
       }
     } }
 
+  /* 7. kalibracja pewności: jak bardzo model myli się w danym gatunku/typie (reszty OOF), ściągane do całości */
+  { const all = P.reduce((a, p, i) => a + Math.abs(p - y[i]), 0) / n, acc = {};
+    R.forEach((s, i) => { for (const k of calKeys(s.t)) { const o = acc[k] = acc[k] || [0, 0]; o[0] += Math.abs(P[i] - y[i]); o[1]++; } });
+    S.calib = new Map(Object.entries(acc).map(([k, [e, c]]) => [k, Math.max(.7, Math.min(1.6, (e + 8 * all) / (c + 8) / all))]));
+    info.calib = Object.fromEntries([...S.calib].filter(([, v]) => Math.abs(v - 1) > .1).map(([k, v]) => [k, +v.toFixed(2)])); }
+
   /* 1. model porządkowy: P(ocena ≤ k) = σ((θk − prognoza)/s) – rozkład szans na każdą pełną ocenę */
   const sg = x => 1 / (1 + Math.exp(-x));
   let th = Array.from({ length: 9 }, (_, k) => k + 1.5), sc = .7;
@@ -880,16 +899,19 @@ function layersHTML() {
   return `<div class="section-h">Warstwy modelu</div><ul class="reasons">${li.map(x => `<li>${x}</li>`).join('')}</ul>`;
 }
 /* rozkład szans na pełne oceny 1–10 dla prognozy p */
-function ordDist(p) {
-  const O = S.ord; if (!O) return null; const sg = x => 1 / (1 + Math.exp(-x)), c = O.th.map(t => sg((t - p) / O.sc));
+const calKeys = t => [typ(t) + ':' + ((t.g || [])[0] ?? 'x'), 'T:' + typ(t), ...((t.g || []).includes(99) ? ['doc'] : [])];
+function calOf(t) { if (!S.calib || !t) return 1; const v = calKeys(t).map(k => S.calib.get(k)).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : 1; }
+function ordDist(p, mul = 1) {
+  const O = S.ord; if (!O) return null; const sg = x => 1 / (1 + Math.exp(-x)), c = O.th.map(t => sg((t - p) / (O.sc * mul)));
   return Array.from({ length: 10 }, (_, k) => (k < 9 ? c[k] : 1) - (k ? c[k - 1] : 0));
 }
 function ordMode(p) { const d = ordDist(p); if (!d) return Math.round(p); let b = 0; d.forEach((x, k) => { if (x > d[b]) b = k; }); return b + 1; }
 /* 5. pewniak czy loteria: jak szeroki jest rozkład wokół prognozy */
 /* 7. przedział zamiast jednej liczby, gdy model jest niepewny (15–85% rozkładu) */
 function predRange(t, p) {
-  if (!S.unc || p == null || certainty(t) !== 'lottery') return null;
-  const d = ordDist(p); if (!d) return null;
+  const k = calOf(t);
+  if (!S.unc || p == null || (certainty(t) !== 'lottery' && k < 1.2)) return null;
+  const d = ordDist(p, k); if (!d) return null;
   let c = 0, lo = null, hi = null;
   d.forEach((v, i) => { c += v; if (lo == null && c >= .15) lo = i + 1; if (hi == null && c >= .85) hi = i + 1; });
   return lo != null && hi != null && hi > lo ? [lo, hi] : null;
@@ -1273,11 +1295,27 @@ function psychoData(P) {
   };
 }
 const sg1 = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 1);
+/* 22. Twój kanon: 20 tytułów, które najlepiej definiują Twój gust – wysoka ocena, typowe dla Twoich ulubionych i wyżej niż u innych */
+function canonList() {
+  const R = [...S.myRatings.entries()].map(([id, r]) => ({ t: S.byId.get(id), r: r.r })).filter(x => x.t);
+  const hi = R.filter(x => x.r >= 8); if (hi.length < 8) return [];
+  const sample = hi.length > 120 ? hi.filter((_, i) => i % Math.ceil(hi.length / 120) === 0) : hi;
+  const scored = hi.map(x => {
+    const rep = sample.reduce((a, y) => a + (y.t === x.t ? 0 : simTo(x.t, y.t)), 0) / Math.max(1, sample.length - 1);
+    const q = quality(x.t), dist = q ? Math.max(-1, Math.min(2, x.r - q)) : 0;
+    return [x.r * .6 + rep * 8 + dist * .45, x.t];
+  }).sort((a, b) => b[0] - a[0]);
+  const out = [], dirs = {};
+  for (const [, t] of scored) { const d = (t.d || [])[0]; if (d && (dirs[d] = (dirs[d] || 0) + 1) > 2) continue; out.push(t); if (out.length >= 20) break; }
+  return out;
+}
 function psychoHTML(P) {
   const D = psychoData(P);
   const row = x => { const v = Math.max(0, Math.min(1, x.v)), strong = Math.abs(v - .5) >= .12; return `${axis(x.k, x.l, x.r, v)}<div class="psy-t">${strong ? (v > .5 ? x.hi : x.lo) : 'Tu jesteś pośrodku – ani jedno, ani drugie nie dominuje.'}<small>${x.ev}</small></div>`; };
   const top = [...D.psy, ...D.soc].map(x => [x, Math.abs(Math.max(0, Math.min(1, x.v)) - .5)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([x]) => `${x.k.split(' ')[0].replace(/^Świat$/, 'Biznes')}: ${x.v > .5 ? x.r : x.l}`);
-  return `<div class="section-h">Analityka psychologiczna</div>
+  const can = canonList();
+  return `${can.length ? `<div class="section-h">Twój kanon <small>${can.length}</small></div><div class="note">Tytuły, które najlepiej mówią, co lubisz: wysoko ocenione, podobne do reszty Twoich ulubionych i często ocenione przez Ciebie wyżej niż przez innych.</div><div class="shelf">${can.map(tile).join('')}</div>` : ''}
+  <div class="section-h">Analityka psychologiczna</div>
   <div class="note">Najwyraźniej widać u Ciebie: <b>${esc(top.join(' · '))}</b>. To hipotezy wyliczone z tego, co wybierasz i jak oceniasz względem własnej średniej – nie diagnoza ani test osobowości.</div>
   <div class="axes">${D.psy.map(row).join('')}</div>
   <div class="section-h">Analityka społeczna</div>
@@ -1755,12 +1793,14 @@ function viewRec() {
     const top = pick(items.filter(t => t.p || t.bd), 1)[0];
     if (top) html += hero(top);
     const tool = (attr, ic, bg, l) => `<button class="tool" ${attr}><i style="background:${bg}">${ic}</i><span>${l}</span></button>`;
-    html += `<div class="tools">${tool('data-pick="start"', '?', 'linear-gradient(135deg,#ff375f,#bf5af2)', 'Co dziś?')}${tool('data-dna="cand"', '✦', 'linear-gradient(135deg,#ffd60a,#ff375f)', 'DNA')}${tool('data-like-open', '≈', 'linear-gradient(135deg,#30d158,#64d2ff)', 'Podobne')}${tool('data-quick', '⚡︎', 'linear-gradient(135deg,#5e5ce6,#0a84ff)', 'Dopasuj')}${tool('data-duelskip', '⚔︎', 'linear-gradient(135deg,#ff9f0a,#ff375f)', 'Pojedynki')}${tool('data-fest', '🏆', 'linear-gradient(135deg,#ffd60a,#ff9f0a)', 'Festiwale')}</div>`;
+    html += `<div class="tools">${tool('data-pick="start"', '?', 'linear-gradient(135deg,#ff375f,#bf5af2)', 'Co dziś?')}${tool('data-dna="cand"', '✦', 'linear-gradient(135deg,#ffd60a,#ff375f)', 'DNA')}${tool('data-like-open', '≈', 'linear-gradient(135deg,#30d158,#64d2ff)', 'Podobne')}${tool('data-quick', '⚡︎', 'linear-gradient(135deg,#5e5ce6,#0a84ff)', 'Dopasuj')}${tool('data-duelskip', '⚔︎', 'linear-gradient(135deg,#ff9f0a,#ff375f)', 'Pojedynki')}${tool('data-fest', '🏆', 'linear-gradient(135deg,#ffd60a,#ff9f0a)', 'Festiwale')}${tool('data-surprise', '🎲', 'linear-gradient(135deg,#64d2ff,#5e5ce6)', 'Zaskocz mnie')}${tool('data-qseen', '👆', 'linear-gradient(135deg,#30d158,#ffd60a)', 'Oceń serią')}</div>`;
     const pw = items.filter(t => (S.preds.get(t.id) ?? 0) >= 7.3 && newOnServices(t, 10) && ((t.y || 0) >= new Date().getFullYear() - 1 || newSeason(t)));
     if (pw.length >= 3) html += shelf('Premiery tygodnia', pw.slice(0, 12), '<span>nowości i nowe sezony na Twoich serwisach</span>');
     const pwS = new Set(pw.length >= 3 ? pw.slice(0, 12).map(t => t.id) : []);
     const ns = newSvcRecs(items).filter(t => !pwS.has(t.id));
     if (ns.length) html += shelf('Nowe na Twoich serwisach', ns.slice(0, 12), `<button class="linkbtn" data-chip="newSvc">wszystkie (${ns.length}) ›</button>`);
+    { const ns2 = S.cat.filter(t => typ(t) === 't' && S.myRatings.has(t.id) && S.myRatings.get(t.id).r >= 7 && t.ns && +t.ns.slice(0, 4) >= new Date().getFullYear() - 1 && (!S.myRatings.get(t.id).date || t.ns > S.myRatings.get(t.id).date) && !S.local.hidden[t.id]).sort((a, b) => b.ns.localeCompare(a.ns));
+      if (ns2.length) html += shelf('Nowe sezony Twoich seriali', ns2.slice(0, 12), '<span>oceniłeś je na 7+, a od tego czasu wyszedł nowy sezon</span>'); }
     html += dnaShelf();
     const rs = retroShelf(items);
     let shv = '';
@@ -1781,6 +1821,13 @@ function viewRec() {
     shv += shelf('Nagradzane, których nie znasz', pick(items.filter(t => (t.aw || []).length), 12));
     shv += shelf('Nowości', pick(items.filter(t => t.y >= new Date().getFullYear() - 1), 12));
     if (rs.items.length) shv += shelf('Twoi reżyserzy – czego jeszcze nie widziałeś', pick(rs.items, 12), rs.names.join(', '));
+    // 10. ukryte perełki: wysoko dla Ciebie, mało znane
+    shv += shelf('Ukryte perełki', pick(items.filter(t => (S.preds.get(t.id) ?? 0) >= 7.2 && (t.iv || (t.tv || 0) * 20 || 0) < 25000 && (t.iv || t.tv || 0) > 300), 12, { old: true }), '<span>wysoko dla Ciebie, mało głosów na portalach</span>');
+    // 13. bo podobało Ci się X – ostatnie tytuły ocenione na 8+
+    for (const [id] of [...S.myRatings.entries()].filter(([id, r]) => r.r >= 8 && r.date && S.byId.get(id)).sort((a, b) => b[1].date.localeCompare(a[1].date)).slice(0, 3)) {
+      const src = S.byId.get(id), sim = likeCached(id).filter(t => recOK(t) && passes(t, S.f));
+      if (sim.length >= 4) shv += shelf(`Bo podobało Ci się: ${src.t}`, pick(sim, 10, { old: true }), `<span>Twoja ocena ${S.myRatings.get(id).r}</span>`);
+    }
     // minimalnie: 4 najlepsze półki (kolejność wg tego, jak oceniasz tytuły z każdej), reszta po stuknięciu
     const ord = shelfOrder(shv), i0 = Math.max(0, ord.indexOf('<div class="shelf-blk"')), head = ord.slice(0, i0), parts = ord.slice(i0).split(/(?=<div class="shelf-blk")/).filter(Boolean), SH = 4;
     html += head + parts.slice(0, SH).join('');
@@ -2104,6 +2151,7 @@ async function openDetail(id) {
     ${t.mc != null ? `<div class="d-sc"><span>Metacritic</span><b>${t.mc}</b></div>` : ''}
     ${t.tv ? `<div class="d-sc"><span>TMDB</span><b>${fmt(t.tr)}</b><small>${kfmt(t.tv)}</small></div>` : ''}
   </div>
+  ${S._surpId === id && !mine ? `<div class="note" style="margin:8px 0 0">🎲 Niespodzianka spoza Twoich zwykłych wyborów – inny region, gatunek albo epoka niż zwykle, ale model daje mu dobrą prognozę. <button class="linkbtn" data-surprise>Losuj inną ›</button></div>` : ''}
   ${mine ? '<div id="nearSlot"></div>' : ''}
   ${(t.ctop || t.cra) ? `<div class="d-sec"><h3>Krytycy</h3><p>${t.cra ? `Średnia krytyków Filmwebu: <b>${fmt(t.cra)}</b> (${t.crn})<br>` : ''}${(t.ctop || []).map(([i, v]) => S.critics[i] ? `${esc(S.critics[i].name)} <b>${v}</b>` : '').filter(Boolean).join(' · ')}${t.ctop ? `<br><small style="color:var(--tx2)">Twoi krytycy – oceniają najbardziej podobnie do Ciebie</small>` : ''}</p></div>` : ''}
   ${!mine && p != null && p < 6.8 ? (() => { const w = whyNot(t, !!S.reasons.get(t.id)); return w.length ? `<div class="d-sec"><h3>Dlaczego niżej dla Ciebie</h3><ul class="reasons neg">${w.map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''; })() : ''}
@@ -2133,6 +2181,7 @@ async function openDetail(id) {
     <a href="${t.fw ? `https://www.filmweb.pl/${t.id[0] === 't' ? 'serial' : 'film'}/x-${t.y || 0}-${t.fw}` : `https://www.filmweb.pl/search#/?query=${encodeURIComponent(t.ot || t.t)}`}" target="_blank" rel="noopener">Filmweb</a>
     ${t.imdb ? `<a href="https://www.imdb.com/title/${t.imdb}/" target="_blank" rel="noopener">IMDb</a>` : ''}
     <a href="${tmdbUrl}" target="_blank" rel="noopener">TMDB</a>
+    <a role="button" data-share="${id}" style="cursor:pointer">↗︎ Udostępnij</a>
     <a href="https://www.youtube.com/results?search_query=${encodeURIComponent((t.ot || t.t) + ' ' + (t.y || '') + ' zwiastun')}" target="_blank" rel="noopener">Zwiastun</a>
   </div>`;
   body.dataset.id = id;
@@ -2239,8 +2288,40 @@ function quickCandidates() {
   const out = []; for (let i = 0; i < 10; i++) { if (edge[i]) out.push(edge[i]); if (unc[i]) out.push(unc[i]); }
   return out.slice(0, 10);
 }
+/* 29. Udostępnianie: karta tytułu (natywne menu iPhone'a) z linkiem otwierającym szczegóły w aplikacji */
+function shareTitle(id) {
+  const t = S.byId.get(id); if (!t) return;
+  const mine = S.myRatings.get(id), p = S.preds.get(id);
+  const url = location.origin + location.pathname + '#t=' + id;
+  const text = `${t.t}${t.y ? ` (${t.y})` : ''} – ${[typ(t) === 't' ? 'serial' : 'film', (t.g || []).slice(0, 2).map(genreName).join(', ')].filter(Boolean).join(', ')}. ${mine ? `Moja ocena: ${mine.r}/10.` : p != null ? `Dla mnie ${fmt(p)}/10 wg Kinoteki.` : ''}${t.fr ? ` Filmweb ${fmt(t.fr)}.` : ''}`;
+  if (navigator.share) navigator.share({ title: t.t, text, url }).catch(() => {});
+  else (navigator.clipboard?.writeText(text + ' ' + url) || Promise.reject()).then(() => { busyPill('✓ Skopiowano link'); setTimeout(() => busyPill(), 2500); }).catch(() => prompt('Skopiuj:', text + ' ' + url));
+}
+/* 11. Zaskocz mnie: tytuł spoza Twojej bańki (region, gatunek, epoka, które rzadko oglądasz), ale z dobrą prognozą */
+function surpriseMe() {
+  const R = [...S.myRatings.keys()].map(id => S.byId.get(id)).filter(Boolean), N = R.length || 1;
+  const cnt = fn => { const c = {}; R.forEach(t => fn(t).forEach(k => c[k] = (c[k] || 0) + 1)); return c; };
+  const cr = cnt(t => [regionOf(t) || 'other']), cg = cnt(t => (t.g || []).map(String)), ce = cnt(t => [eraOf(t)]);
+  const nov = t => { const r = (cr[regionOf(t) || 'other'] || 0) / N, g = Math.min(...(t.g && t.g.length ? t.g : [0]).map(x => (cg[String(x)] || 0) / N)), e = (ce[eraOf(t)] || 0) / N; return (1 - Math.min(1, r * 3)) * .45 + (1 - Math.min(1, g * 4)) * .35 + (1 - Math.min(1, e * 2)) * .2; };
+  const seen = S.local.surpSeen = S.local.surpSeen || {};
+  const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !seen[t.id] && recOK(t) && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7 && (t.p || t.bd))
+    .map(t => [nov(t) * 2 + (S.preds.get(t.id) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 25);
+  if (!pool.length) { busyPill('Brak nowych niespodzianek – spróbuj jutro.'); setTimeout(() => busyPill(), 3000); return; }
+  const t = pool[Math.floor(Math.random() * pool.length)][1]; seen[t.id] = today(); saveLocal();
+  S._surpId = t.id; openDetail(t.id);
+}
+/* 25. Oceń serią: popularne tytuły, które prawdopodobnie widziałeś – szybkie 1–10 albo „nie widziałem”, przesuwanie palcem */
+document.addEventListener('touchstart', e => { if (S.quick && S.quick.mode === 'seen' && e.target.closest('#sheet .sheet-body')) S._qx = [e.touches[0].clientX, e.touches[0].clientY]; }, { passive: true });
+document.addEventListener('touchend', e => { const s = S._qx; S._qx = null; if (!s || !S.quick || S.quick.mode !== 'seen' || $('#sheet').hidden || S.quick.i >= S.quick.list.length) return; const dx = e.changedTouches[0].clientX - s[0], dy = e.changedTouches[0].clientY - s[1]; if (dx < -70 && Math.abs(dy) < 60) quickAnswer('skip'); }, { passive: true });
+function seenCandidates() {
+  const R = [...S.myRatings.keys()].map(id => S.byId.get(id)).filter(Boolean), N = R.length || 1, cr = {};
+  R.forEach(t => { const k = regionOf(t) || 'other'; cr[k] = (cr[k] || 0) + 1; });
+  const skip = S.local.quickSkip || {};
+  return S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !skip[t.id] && !S.want.has(t.id) && (t.iv || (t.tv || 0) * 20 || 0) > 60000 && !isTalk(t) && !isStandup(t))
+    .map(t => [Math.log10(1 + (t.iv || t.tv * 20)) * (.5 + (cr[regionOf(t) || 'other'] || 0) / N) * (t.y >= 1990 ? 1 : .7) * (1 + .1 * Math.random()), t]).sort((a, b) => b[0] - a[0]).slice(0, 20).map(x => x[1]);
+}
 function openQuick() {
-  S.quick = { list: quickCandidates(), i: 0, done: 0 };
+  S.quick = { list: quickCandidates(), i: 0, done: 0, mode: 'fit' };
   renderQuick();
 }
 function renderQuick() {
@@ -2249,13 +2330,13 @@ function renderQuick() {
   if (!q || q.i >= q.list.length) {
     body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 style="font:700 28px var(--sfd)">Gotowe</h2>
       <p class="note">Dziękuję – ${q ? q.done : 0} odpowiedzi trafiło do modelu. Rekomendacje zostały przeliczone.</p>
-      <div class="btn-row"><button class="btn gold" data-quick>Jeszcze 10</button><button class="btn" data-close>Zamknij</button></div>`;
+      <div class="btn-row"><button class="btn gold" ${q && q.mode === 'seen' ? 'data-qseen' : 'data-quick'}>Jeszcze ${q && q.mode === 'seen' ? 20 : 10}</button><button class="btn" data-close>Zamknij</button></div>`;
     $('#sheet').hidden = false;
     return;
   }
   const t = q.list[q.i];
   body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button>
-    <div class="note" style="margin:0 0 10px">Szybkie dopasowanie · ${q.i + 1} z ${q.list.length}</div>
+    <div class="note" style="margin:0 0 10px">${q.mode === 'seen' ? 'Oceń serią' : 'Szybkie dopasowanie'} · ${q.i + 1} z ${q.list.length}${q.mode === 'seen' ? ' · przesuń w lewo = nie widziałem' : ''}</div>
     <div class="d-head"><div class="poster big" ${t.p ? `style="background-image:url('${IMG}w342${t.p}')"` : ''}></div>
     <div><h2>${esc(t.t)}</h2>${t.ot ? `<div class="d-ot">${esc(t.ot)}</div>` : ''}<div class="d-meta">${[typ(t) === 't' ? 'Serial' : 'Film', t.y].filter(Boolean).join(' · ')}<br>${(t.g || []).map(genreName).join(', ')}<br>${esc((t.d || []).join(', '))}</div></div></div>
     <div class="d-sec"><h3>Widziałem – moja ocena</h3><div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-qrate="${n}">${n}</button>`).join('')}</div></div>
@@ -2271,7 +2352,8 @@ function quickAnswer(kind, val) {
   if (kind === 'skip') { S.local.quickSkip = S.local.quickSkip || {}; S.local.quickSkip[t.id] = 1; }
   q.i++;
   saveLocal();
-  if (q.i >= q.list.length) { mergeRatings(); buildModel(); render(); }
+  if (kind === 'rate') { persistLocal(); syncSoon(); }
+  if (q.i >= q.list.length) { mergeRatings(); rebuildSoon(); }
   renderQuick();
 }
 
@@ -2561,7 +2643,7 @@ function setRating(id, r) {
 document.addEventListener('click', e => {
   if (S._swiped && Date.now() - S._swiped < 450 && !e.target.closest('.cact')) return;
   if (e.target.closest('.logo-sub')) { const c = syncCfg(); busyPill(!c ? 'Synchronizacja wyłączona – Moje → Kopia zapasowa' : c.err ? '⚠︎ Synchronizacja: błąd ' + c.err + ' – stuknij „Synchronizuj teraz” w Moje → Kopia' : '✓ Zsynchronizowane ' + (c.last ? new Date(c.last).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')); setTimeout(() => busyPill(), 3500); if (c && c.err) syncNow(true); return; }
-  const el = e.target.closest('[data-ca],[data-critmore],[data-liket],[data-likeall],[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
+  const el = e.target.closest('[data-ca],[data-critmore],[data-liket],[data-likeall],[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qseen],[data-surprise],[data-share],[data-wrapshare],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { if (sheetBack()) return; closeSheet(); render(); return; }
   if (el.dataset.slOpen != null) { openSliders(); return; }
@@ -2613,6 +2695,10 @@ document.addEventListener('click', e => {
   }
   if (el.dataset.prof) { S.profPart = el.dataset.prof; render(); window.scrollTo(0, 0); return; }
   if (el.dataset.quick != null) { openQuick(); return; }
+  if (el.dataset.qseen != null) { S.quick = { list: seenCandidates(), i: 0, done: 0, mode: 'seen' }; renderQuick(); return; }
+  if (el.dataset.surprise != null) { surpriseMe(); return; }
+  if (el.dataset.wrapshare != null) { const txt = S._wrapTxt || ''; if (navigator.share) navigator.share({ text: txt }).catch(() => {}); else (navigator.clipboard?.writeText(txt) || Promise.reject()).then(() => { busyPill('✓ Skopiowano'); setTimeout(() => busyPill(), 2500); }).catch(() => prompt('Skopiuj:', txt)); return; }
+  if (el.dataset.share != null) { shareTitle(el.dataset.share); return; }
   if (el.dataset.tasteOpen != null) { openTaste(); return; }
   if (el.dataset.taste) { const [k, lv] = el.dataset.taste.split('|'); setTaste(k, lv); const y = $('#sheet .sheet-body').scrollTop; openTaste(); $('#sheet .sheet-body').scrollTop = y; return; }
   if (el.dataset.rrule) { const [k, lv] = el.dataset.rrule.split('|'), id = $('#sheet .sheet-body').dataset.id; S.local.taste = S.local.taste || {}; S.local.taste[k] = lv; for (const t of S.cat) t._rh = null; S.local.hidden[id] = 1; saveLocal(); closeSheet(); buildModel(); render(); return; }
@@ -2772,7 +2858,7 @@ function tuneHalf(real) {
   if (dated.length < 80) return 4;
   const cut = Math.floor(dated.length * .8), test = dated.slice(cut);
   let best = [4, 1e9];
-  for (const h of [2, 4, 8]) {
+  for (const h of [1, 2, 4, 8]) {   // 1 = mocny nacisk na ostatnie 12 miesięcy (dryf gustu)
     const trn = dated.slice(0, cut).map(s => ({ ...s, w: s.w / recencyW(s.date, HALF) * recencyW(s.date, h) }));
     const m = train(trn); let e = 0; for (const s of test) e += Math.abs(m.predict(s.t).p - s.r);
     e /= test.length; if (e < best[1] - .005) best = [h, e];
@@ -2877,10 +2963,32 @@ const COLLECTIONS = [
   ['classic', 'Klasyka, którą warto nadrobić', t => t.y && t.y < 1985 && quality(t) >= 8],
   ['doc', 'Dokumenty, które wciągają', t => (t.g || []).includes(99) && quality(t) >= 7.5],
 ];
+/* 12. Kolekcje z Twoich ocen 8+: połączenia kraj × gatunek i temat × region, w których najczęściej dajesz 8–10 */
+function autoCollections() {
+  if (S._acoll && S._acoll.n === S.myRatings.size) return S._acoll.list;
+  const hi = [...S.myRatings.entries()].filter(([, r]) => r.r >= 8).map(([id]) => S.byId.get(id)).filter(Boolean);
+  const all = [...S.myRatings.entries()].map(([id, r]) => [S.byId.get(id), r.r]).filter(x => x[0]);
+  const c = {};
+  const add = (k, name, fn) => { (c[k] = c[k] || { name, fn, n: 0 }).n++; };
+  const GN = g => (genreName(g) || '').toLowerCase();
+  for (const t of hi) {
+    const ct = (t.c || [])[0], g = (t.g || []).find(x => x !== 18) ?? (t.g || [])[0];
+    if (ct && g != null) add(`c${ct}g${g}`, `${COUNTRY[ct] || ct}: ${GN(g)}`, x => (x.c || [])[0] === ct && (x.g || []).includes(g));
+    const rg = regionOf(t);
+    for (const h of feats(t).filter(f => f[0] === 'h')) add(`h${h}r${rg}`, `${THEME_NAMES[h.slice(1)] || h.slice(1)} · ${REGION_NAMES[rg] || rg}`, x => feats(x).includes(h) && regionOf(x) === rg);
+  }
+  const list = Object.entries(c).filter(([, o]) => o.n >= 3).map(([k, o]) => {
+    const mine = all.filter(([t]) => o.fn(t)), avg = mine.reduce((a, x) => a + x[1], 0) / mine.length;
+    return { k, o, score: o.n / mine.length + (avg - 7) * .2, avg };
+  }).filter(x => x.avg >= 7.3).sort((a, b) => b.score - a.score).slice(0, 6)
+    .map(x => ['auto_' + x.k, `Twoje 8+: ${x.o.name.charAt(0).toUpperCase() + x.o.name.slice(1)}`, x.o.fn]);
+  S._acoll = { n: S.myRatings.size, list };
+  return list;
+}
 function collections() {
   if (S._coll && S._coll.n === S.preds.size + S.myRatings.size) return S._coll.list;
   const out = [];
-  for (const [id, name, fn] of COLLECTIONS) {
+  for (const [id, name, fn] of [...COLLECTIONS, ...autoCollections()]) {
     let all = []; try { all = S.cat.filter(fn); } catch (e) { continue; }
     const seen = all.filter(t => S.myRatings.has(t.id));
     const recs = all.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !tasteBlocked(t) && (S.preds.get(t.id) || 0) >= 7)
@@ -3047,6 +3155,32 @@ function syncHTML() {
 }
 
 /* ================================================================== 18. TWÓJ ROK W KINIE */
+/* 19. Podsumowanie roku w stylu „Wrapped”: karty z najważniejszymi liczbami i możliwością udostępnienia */
+function wrappedHTML(R, Y) {
+  if (R.length < 5) return '';
+  const mean = a => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
+  const cnt = fn => { const c = {}; R.forEach(x => fn(x).forEach(k => k && (c[k] = c[k] || []).push(x.r))); return Object.entries(c).filter(([, v]) => v.length >= 2).sort((a, b) => b[1].length - a[1].length || mean(b[1]) - mean(a[1])); };
+  const act = cnt(x => (x.t.a || []).slice(0, 3))[0], th = cnt(x => feats(x.t).filter(f => f[0] === 'h').map(f => f.slice(1)))[0];
+  const no1 = R.slice().sort((a, b) => b.r - a.r || (b.r - (quality(b.t) || b.r)) - (a.r - (quality(a.t) || a.r)))[0];
+  const eps = R.filter(x => typ(x.t) === 't').reduce((a, x) => a + Math.min(80, (x.t.len || 45) * 8), 0), hrs = Math.round((R.filter(x => typ(x.t) === 'm').reduce((a, x) => a + (x.t.len || 110), 0) + eps) / 60);
+  const above = R.filter(x => quality(x.t) && x.r > quality(x.t) + .5).length, below = R.filter(x => quality(x.t) && x.r < quality(x.t) - .5).length;
+  const days = [...new Set(R.map(x => x.d))].sort(); let best = 1, cur = 1;
+  for (let i = 1; i < days.length; i++) { cur = (Date.parse(days[i]) - Date.parse(days[i - 1])) / 864e5 === 1 ? cur + 1 : 1; best = Math.max(best, cur); }
+  const reg = cnt(x => [regionOf(x.t)])[0], P = profileData(), arch = P ? archetype(P) : null;
+  const card = (ic, big, small, bg) => `<div class="wr-card" style="background:${bg}"><i>${ic}</i><b>${big}</b><span>${small}</span></div>`;
+  const cards = [
+    no1 && card('👑', esc(no1.t.t), `Twój numer 1 roku · ocena ${no1.r}`, 'linear-gradient(135deg,#ff375f,#bf5af2)'),
+    card('⏱', `ok. ${hrs} h`, 'przed ekranem (filmy + szacunek dla seriali)', 'linear-gradient(135deg,#0a84ff,#5e5ce6)'),
+    act && card('🎭', esc(act[0]), `aktor roku · ${act[1].length} tytułów, śr. ${fmt(mean(act[1]))}`, 'linear-gradient(135deg,#ff9f0a,#ff375f)'),
+    th && card('🧭', esc(THEME_NAMES[th[0]] || th[0]), `temat roku · ${th[1].length} tytułów`, 'linear-gradient(135deg,#30d158,#0a84ff)'),
+    reg && card('🌍', esc(REGION_NAMES[reg[0]] || reg[0]), `najczęściej · ${Math.round(reg[1].length / R.length * 100)}% seansów`, 'linear-gradient(135deg,#64d2ff,#30d158)'),
+    card('⚖︎', `${above} ↑ · ${below} ↓`, 'tyle razy oceniłeś wyraźnie wyżej / niżej niż portale', 'linear-gradient(135deg,#5e5ce6,#bf5af2)'),
+    best >= 2 && card('🔥', `${best} dni`, 'najdłuższa seria dzień po dniu', 'linear-gradient(135deg,#ff453a,#ff9f0a)'),
+    arch && arch[0] && card('✦', esc(arch[0][0]), 'Twój typ widza', 'linear-gradient(135deg,#1c1c1e,#48484a)'),
+  ].filter(Boolean);
+  S._wrapTxt = `Mój ${Y} w kinie (Kinoteka): ${R.length} tytułów, ok. ${hrs} h.${no1 ? ` Nr 1: ${no1.t.t} (${no1.r}/10).` : ''}${act ? ` Aktor roku: ${act[0]}.` : ''}${th ? ` Temat roku: ${THEME_NAMES[th[0]] || th[0]}.` : ''}`;
+  return `<div class="wr-row">${cards.join('')}</div><div style="margin:6px 0 0"><button class="linkbtn" data-wrapshare>↗︎ Udostępnij podsumowanie</button></div>`;
+}
 function yearHTML() {
   const all = [...S.myRatings.entries()].map(([id, r]) => ({ t: S.byId.get(id), r: r.r, d: r.date || '' })).filter(x => x.t && x.d > '2001');
   const years = [...new Set(all.map(x => x.d.slice(0, 4)))].sort().reverse();
@@ -3067,6 +3201,7 @@ function yearHTML() {
   return `<div class="f-chips" style="margin:0 0 12px">${years.slice(0, 8).map(y => `<button class="chip${y === Y ? ' on' : ''}" data-year="${y}">${y}</button>`).join('')}</div>
   <div class="yr-hero"><span>Twój ${Y} w kinie</span><b>${R.length}</b><em>ocenionych tytułów${delta}</em></div>
   <div class="st-tiles">${tile(films.length, 'filmów')}${tile(series, 'seriali')}${tile(hours + ' h', 'filmów na ekranie')}${tile(fmt(mean(R.map(x => x.r)), 2), 'średnia ocena' + (P.length ? ` (${fmt(mean(P.map(x => x.r)))} rok wcześniej)` : ''))}${tile(Math.round(R.filter(x => x.r >= 9).length / Math.max(1, R.length) * 100) + '%', 'ocen 9–10')}${tile(oldest ? oldest.t.y : '–', 'najstarszy film')}</div>
+  ${wrappedHTML(R, Y)}
   <div class="section-h">Twoja piątka roku</div>${list(best.map(x => x.t), 'mine')}
   <div class="section-h">Najczęściej</div><table class="mini">
     ${dir ? `<tr><td>Reżyser</td><td><b>${esc(dir[0])}</b></td><td>${dir[1].length}× · śr. ${fmt(mean(dir[1]))}</td></tr>` : ''}
