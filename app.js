@@ -1195,6 +1195,94 @@ function statsHTML() {
   <table class="mini">${[...best.slice(0, 5), ...best.slice(-5)].map((x, i) => `${i === 5 ? '<tr><td colspan="3" style="color:var(--tx2)">…</td></tr>' : ''}<tr class="row-link" data-id="${x.t.id}"><td>${esc(x.t.t)} <small style="color:var(--tx2)">${x.t.y || ''}</small></td><td>portale ${fmt(quality(x.t))}</td><td><b>${x.r}</b></td></tr>`).join('')}</table>`;
 }
 
+/* ============ Analityka psychologiczna i społeczna: hipotezy z Twoich wyborów (nie test psychologiczny)
+   Każda cecha = jak oceniasz określone rodzaje kina względem własnej średniej + co i jak często wybierasz. */
+function psychoData(P) {
+  const R = P.R, mu = P.mu, mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
+  const has = (t, th) => feats(t).includes('h' + th);
+  const lift = sel => { const a = R.filter(x => sel(x.t, x)); const d = a.length ? mean(a.map(x => x.r)) - mu : 0; return { d: d * a.length / (a.length + 6), n: a.length, share: a.length / R.length }; };
+  const sq = (x, k = 1) => .5 + .5 * Math.tanh(x * k);   // → [0,1]
+  const nonEn = R.filter(x => x.t.lang && x.t.lang !== 'en').length / R.length;
+  const niche = Math.max(0, Math.min(1, 1 - (P.mainstream - 3.5) / 2.5));
+  const docs = R.filter(x => (x.t.g || []).includes(99)).length / R.length;
+  const slow = lift(t => tempo(t)[0] < -.3), long = lift(t => typ(t) === 'm' && t.len > 135);
+  const reflect = lift(t => has(t, 'psyche') || has(t, 'society') || has(t, 'truth') || has(t, 'faith'));
+  const rel = lift(t => has(t, 'family') || has(t, 'love') || has(t, 'youth'));
+  const thrill = lift(t => (t.g || []).some(g => [53, 27, 28, 10759].includes(g)) || has(t, 'crime'));
+  const irony = lift(t => has(t, 'satire'));
+  const old = lift((t, x) => t.y && (+(x.date || '').slice(0, 4) || new Date().getFullYear()) - t.y >= 25);
+  const civic = lift(t => ['society', 'politics', 'law', 'truth', 'war', 'history'].some(h => has(t, h)));
+  const money = lift(t => has(t, 'money') || has(t, 'media'));
+  const pl = lift(t => (t.c || []).includes('PL'));
+  const crowd = R.filter(x => x.t.fr || x.t.ir), dev = crowd.filter(x => Math.abs(x.r - (x.t.fr || x.t.ir) - P.generosity) >= 2).length / Math.max(1, crowd.length);
+  // nawyki: bez dni importu hurtowego
+  const bulk = bulkDates(), dated = R.filter(x => x.date && x.date > '2001' && !bulk.has(x.date));
+  const mon = Array(12).fill(0), wd = Array(7).fill(0), perDay = {};
+  for (const x of dated) { const d = new Date(x.date + 'T12:00:00'); mon[d.getMonth()]++; wd[d.getDay()]++; perDay[x.date] = (perDay[x.date] || 0) + 1; }
+  const binge = Object.values(perDay).filter(n => n >= 3).length, days = Object.keys(perDay).length;
+  const MON = ['styczeń', 'luty', 'marzec', 'kwiecień', 'maj', 'czerwiec', 'lipiec', 'sierpień', 'wrzesień', 'październik', 'listopad', 'grudzień'], WD = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
+  const winter = mon[10] + mon[11] + mon[0] + mon[1], summer = mon[5] + mon[6] + mon[7];
+  const weekend = wd[5] + wd[6] + wd[0];
+  return {
+    psy: [
+      { k: 'Otwartość na nowe doświadczenia', l: 'znane i sprawdzone', r: 'nowe i nieznane', v: .35 * P.nonUS + .25 * nonEn + .2 * niche + .2 * P.variety + docs * .5,
+        hi: 'Sięgasz po kino z innych kultur, w innych językach i spoza głównego nurtu – ciekawość świata jest u Ciebie silna.', lo: 'Wolisz sprawdzone rejony kina – wiesz, czego chcesz, i nie tracisz czasu na eksperymenty.',
+        ev: `${Math.round(P.nonUS * 100)}% spoza USA · ${Math.round(nonEn * 100)}% w innym języku niż angielski` },
+      { k: 'Refleksyjność', l: 'emocje i akcja', r: 'myśl i sens', v: sq(reflect.d + .6 * slow.d + .4 * long.d + ((P.cCrit ?? 0) - (P.cAud ?? 0)), 1.2),
+        hi: 'Najwyżej oceniasz filmy, które zostawiają z pytaniami – psychologia, sprawy społeczne, wiara, prawdziwe historie. Lubisz myśleć po seansie.', lo: 'Kino ma Cię przede wszystkim porwać – długie rozważania i powolne tempo rzadko Cię przekonują.',
+        ev: `tematy refleksyjne: ${sg1(reflect.d)} pkt względem Twojej średniej (${reflect.n} tyt.) · wolne tempo: ${sg1(slow.d)}` },
+      { k: 'Empatia i relacje', l: 'dystans', r: 'bliskość', v: sq(rel.d, 1.5),
+        hi: 'Historie o rodzinie, miłości i dorastaniu trafiają w Ciebie mocniej niż przeciętnie – ważne są dla Ciebie ludzie i więzi.', lo: 'Opowieści o relacjach i rodzinie rzadziej Cię poruszają – cenisz raczej idee, intrygę lub formę.',
+        ev: `rodzina/miłość/dorastanie: ${sg1(rel.d)} pkt (${rel.n} tyt.)` },
+      { k: 'Poszukiwanie wrażeń', l: 'spokój', r: 'adrenalina', v: sq(thrill.d, 1.5) * .7 + Math.min(.3, thrill.share * .6),
+        hi: 'Napięcie, zagrożenie i tempo działają na Ciebie – thrillery i kryminały oceniasz wysoko.', lo: 'Adrenalina nie jest tym, po co sięgasz – thrillery i akcja wypadają u Ciebie poniżej średniej.',
+        ev: `thriller/akcja/kryminał: ${sg1(thrill.d)} pkt (${thrill.n} tyt.)` },
+      { k: 'Ironia i dystans', l: 'serio', r: 'z przymrużeniem oka', v: sq(irony.d, 1.5),
+        hi: 'Satyra i czarny humor to Twój język – cenisz inteligentny dystans do świata.', lo: 'Satyra i czarny humor rzadko Cię bawią – wolisz szczerość od ironii.',
+        ev: `satyra i czarny humor: ${sg1(irony.d)} pkt (${irony.n} tyt.)` },
+      { k: 'Nostalgia', l: 'tu i teraz', r: 'dawne czasy', v: sq(old.d, 1.5),
+        hi: 'Starsze kino (25+ lat w chwili seansu) oceniasz wyżej niż nowe – masz sentyment do klasyki.', lo: 'Starsze kino wypada u Ciebie słabiej niż współczesne – żyjesz teraźniejszością ekranu.',
+        ev: `filmy sprzed 25+ lat: ${sg1(old.d)} pkt (${old.n} tyt.)` },
+      { k: 'Niezależność sądów', l: 'zgodny z tłumem', r: 'własne zdanie', v: Math.max(0, Math.min(1, (1 - (P.cAud ?? .5)) * .8 + dev * 1.2)),
+        hi: 'Często oceniasz wyraźnie inaczej niż większość – masz własne kryteria i nie sugerujesz się średnią.', lo: 'Twoje oceny zwykle pokrywają się z opinią widzów – dobrze wyczuwasz to, co ogólnie uznawane za dobre.',
+        ev: `zgodność z widzami: korelacja ${fmt(P.cAud ?? 0, 2)} · ${Math.round(dev * 100)}% ocen różni się o 2+ pkt` },
+      { k: 'Wymagania wobec kina', l: 'wyrozumiały', r: 'surowy', v: .5 - P.generosity / 2,
+        hi: 'Jesteś surowszy niż przeciętny widz – wysoką ocenę trzeba u Ciebie naprawdę zdobyć.', lo: 'Jesteś łaskawszy niż przeciętny widz – dajesz filmom kredyt zaufania.',
+        ev: `średnio ${sg1(P.generosity)} pkt względem portali` },
+    ],
+    soc: [
+      { k: 'Zaangażowanie społeczne', l: 'prywatne historie', r: 'sprawy publiczne', v: sq(civic.d, 1.5) * .7 + Math.min(.3, civic.share * .5),
+        hi: 'Polityka, prawo, historia i problemy społeczne to tematy, które oceniasz najwyżej – interesuje Cię, jak działa świat i władza.', lo: 'Kino o polityce i sprawach publicznych rzadziej Cię przekonuje – wolisz historie osobiste.',
+        ev: `polityka/prawo/historia/społeczeństwo: ${sg1(civic.d)} pkt (${civic.n} tyt.)` },
+      { k: 'Świat pracy, pieniędzy i mediów', l: 'obojętny', r: 'fascynuje', v: sq(money.d, 1.5),
+        hi: 'Biznes, pieniądze i media to dla Ciebie wciągający temat – lubisz zaglądać za kulisy gospodarki i władzy.', lo: 'Opowieści o biznesie i mediach nie są Twoim ulubionym tematem.',
+        ev: `biznes/pieniądze/media: ${sg1(money.d)} pkt (${money.n} tyt.)` },
+      { k: 'Lokalność', l: 'świat', r: 'Polska', v: sq(pl.d, 1.5) * .6 + Math.min(.4, pl.share * 2),
+        hi: 'Polskie kino ma u Ciebie szczególne miejsce – oceniasz je wyżej niż inne.', lo: 'Polskie kino oceniasz chłodniej niż zagraniczne – szukasz raczej perspektywy z zewnątrz.',
+        ev: `kino polskie: ${Math.round(pl.share * 100)}% ocen · ${sg1(pl.d)} pkt` },
+      { k: 'Kino jako temat rozmów', l: 'własne odkrycia', r: 'to, o czym się mówi', v: Math.max(0, Math.min(1, (P.mainstream - 3.5) / 2.5)),
+        hi: 'Oglądasz to, o czym się mówi – kino jest dla Ciebie także wspólnym tematem z innymi.', lo: 'Wybierasz tytuły, o których mało kto słyszał – lubisz odkrywać, zanim coś stanie się głośne.',
+        ev: `mediana popularności Twoich tytułów: ${kfmt(Math.round(10 ** P.mainstream))} głosów` },
+    ],
+    habits: dated.length >= 30 ? [
+      `Najczęściej oceniasz w miesiącu: <b>${MON[mon.indexOf(Math.max(...mon))]}</b>; ${winter > summer * 1.4 ? 'zimą oglądasz wyraźnie więcej niż latem' : summer > winter * 1.1 ? 'latem oglądasz więcej niż zimą' : 'oglądasz równo przez cały rok'}.`,
+      `Ulubiony dzień: <b>${WD[wd.indexOf(Math.max(...wd))]}</b>; weekend to ${Math.round(weekend / dated.length * 100)}% Twoich seansów${weekend / dated.length > .5 ? ' – kino to Twój sposób na odpoczynek' : weekend / dated.length < .38 ? ' – oglądasz głównie w tygodniu, wieczorami' : ''}.`,
+      binge ? `Dni maratonów (3+ tytuły jednego dnia): <b>${binge}</b> z ${days} dni z seansami.` : 'Nie robisz maratonów – oglądasz po jednym tytule.',
+    ] : [],
+  };
+}
+const sg1 = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 1);
+function psychoHTML(P) {
+  const D = psychoData(P);
+  const row = x => { const v = Math.max(0, Math.min(1, x.v)), strong = Math.abs(v - .5) >= .12; return `${axis(x.k, x.l, x.r, v)}<div class="psy-t">${strong ? (v > .5 ? x.hi : x.lo) : 'Tu jesteś pośrodku – ani jedno, ani drugie nie dominuje.'}<small>${x.ev}</small></div>`; };
+  const top = [...D.psy, ...D.soc].map(x => [x, Math.abs(Math.max(0, Math.min(1, x.v)) - .5)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([x]) => (x.v > .5 ? x.r : x.l));
+  return `<div class="section-h">Analityka psychologiczna</div>
+  <div class="note">Najwyraźniej widać u Ciebie: <b>${esc(top.join(' · '))}</b>. To hipotezy wyliczone z tego, co wybierasz i jak oceniasz względem własnej średniej – nie diagnoza ani test osobowości.</div>
+  <div class="axes">${D.psy.map(row).join('')}</div>
+  <div class="section-h">Analityka społeczna</div>
+  <div class="axes">${D.soc.map(row).join('')}</div>
+  ${D.habits.length ? `<div class="section-h">Nawyki oglądania</div><div class="arch"><ul class="reasons">${D.habits.map(h => `<li>${h}</li>`).join('')}</ul></div>` : ''}`;
+}
 function viewProfile() {
   const v = $('#view'), P = profileData();
   if (!P) { v.innerHTML = `<div class="empty">Profil powstanie, gdy będzie co najmniej 20 Twoich ocen dopasowanych do katalogu.</div>`; return; }
@@ -1259,7 +1347,8 @@ function viewProfile() {
   ${axis('Forma', 'filmy', 'seriale', P.tvShare * 1.6)}</div>
   <div class="section-h">Co mówią o Tobie Twoje wybory</div>
   <div class="arch"><ul class="reasons">${traits.map(t => `<li>${t}</li>`).join('')}</ul></div>
-  ${drift.length ? `<div class="note">Zmiana w ostatnich 2 latach: ${drift.join('; ')}.</div>` : ''}`;
+  ${drift.length ? `<div class="note">Zmiana w ostatnich 2 latach: ${drift.join('; ')}.</div>` : ''}
+  ${(() => { try { return psychoHTML(P); } catch (e) { console.warn(e); return ''; } })()}`;
 }
 
 /* ================================================================== NASTRÓJ: lekko ↔ ciężko */
