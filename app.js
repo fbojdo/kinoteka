@@ -27,7 +27,7 @@ const S = {
   f: null,
 };
 const DEFAULT_F = () => ({
-  type: 'all', newSvc: false, awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, wantOnly: false, awards: [], awardMode: 'win',
+  type: 'all', newSvc: false, awSel: {}, moods: [], periods: [], lens: [], themes: [], sure: false, mini: false, crit: [], critRec: false, minCra: 0, genres: [], regions: [], yFrom: 1920, yTo: 2030, rtMax: 0, provs: [], onlySubs: false, wantOnly: false, people: [], awards: [], awardMode: 'win',
   minFw: 0, minImdb: 0, minRt: 0, minMc: 0, minVotes: 0, country: '', hideSeen: true, sort: 'match'
 });
 
@@ -1201,7 +1201,7 @@ function psychoData(P) {
   const R = P.R, mu = P.mu, mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0;
   const has = (t, th) => feats(t).includes('h' + th);
   const lift = sel => { const a = R.filter(x => sel(x.t, x)); const d = a.length ? mean(a.map(x => x.r)) - mu : 0; return { d: d * a.length / (a.length + 6), n: a.length, share: a.length / R.length }; };
-  const sq = (x, k = 1) => .5 + .5 * Math.tanh(x * k);   // → [0,1]
+  const sq = (x, k = 1) => .5 + .5 * Math.tanh(x * k * 2.2);   // → [0,1]
   const nonEn = R.filter(x => x.t.lang && x.t.lang !== 'en').length / R.length;
   const niche = Math.max(0, Math.min(1, 1 - (P.mainstream - 3.5) / 2.5));
   const docs = R.filter(x => (x.t.g || []).includes(99)).length / R.length;
@@ -1275,7 +1275,7 @@ const sg1 = x => (x >= 0 ? '+' : '−') + fmt(Math.abs(x), 1);
 function psychoHTML(P) {
   const D = psychoData(P);
   const row = x => { const v = Math.max(0, Math.min(1, x.v)), strong = Math.abs(v - .5) >= .12; return `${axis(x.k, x.l, x.r, v)}<div class="psy-t">${strong ? (v > .5 ? x.hi : x.lo) : 'Tu jesteś pośrodku – ani jedno, ani drugie nie dominuje.'}<small>${x.ev}</small></div>`; };
-  const top = [...D.psy, ...D.soc].map(x => [x, Math.abs(Math.max(0, Math.min(1, x.v)) - .5)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([x]) => (x.v > .5 ? x.r : x.l));
+  const top = [...D.psy, ...D.soc].map(x => [x, Math.abs(Math.max(0, Math.min(1, x.v)) - .5)]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([x]) => `${x.k.split(' ')[0].replace(/^Świat$/, 'Biznes')}: ${x.v > .5 ? x.r : x.l}`);
   return `<div class="section-h">Analityka psychologiczna</div>
   <div class="note">Najwyraźniej widać u Ciebie: <b>${esc(top.join(' · '))}</b>. To hipotezy wyliczone z tego, co wybierasz i jak oceniasz względem własnej średniej – nie diagnoza ani test osobowości.</div>
   <div class="axes">${D.psy.map(row).join('')}</div>
@@ -1490,6 +1490,7 @@ function seedTaste() {
 /* ================================================================== FILTRY */
 function passes(t, f, ignoreSeen) {
   if (f.wantOnly && !S.want.has(t.id)) return false;
+  if ((f.people || []).length && !f.people.some(p => (t[p[0]] || []).includes(p.slice(2)))) return false;
   if (f.type === 'movie' && t.id[0] !== 'm') return false;
   if (f.type === 'tv' && t.id[0] !== 't') return false;
   if (f.genres.length && !f.genres.every(g => (t.g || []).includes(+g))) return false;
@@ -2148,6 +2149,21 @@ function sheetBack() {   // powrót do poprzedniego widoku arkusza (np. z tytuł
 }
 
 /* ------------------------------------------------------------------ panel filtrów */
+/* Top twórcy z Twoich ocen 8–10: reżyserzy (d), scenarzyści (w), aktorzy (a) */
+function topPeople(k) {
+  const c = {};
+  for (const [id, r] of S.myRatings) { const t = S.byId.get(id); if (!t) continue;
+    for (const n of new Set(k === 'a' ? (t.a || []).slice(0, 5) : (t[k] || []))) { const o = c[n] = c[n] || { n, hi: 0, all: 0, s: 0 }; o.all++; o.s += r.r; if (r.r >= 8) o.hi++; } }
+  return Object.values(c).filter(o => o.hi >= 2).sort((a, b) => b.hi - a.hi || b.s / b.all - a.s / a.all).slice(0, 10);
+}
+function peopleFilterHTML(f) {
+  const G = [['d', 'Reżyserzy'], ['w', 'Scenarzyści'], ['a', 'Aktorzy']].map(([k, l]) => [k, l, topPeople(k)]).filter(g => g[2].length);
+  if (!G.length) return '';
+  const sel = f.people || [];
+  return `<div class="f-group"><h3>Twoi twórcy – najczęściej w ocenach 8–10 (dowolny z zaznaczonych)</h3>
+    ${G.map(([k, l, a]) => `<div class="note" style="margin:6px 0 6px">${l}</div><div class="f-chips">${a.map(o => `<button class="chip${sel.includes(k + ':' + o.n) ? ' on' : ''}" data-arr="people:${esc(k + ':' + o.n)}">${esc(o.n)} · ${o.hi}×</button>`).join('')}</div>`).join('')}
+    <div class="note" style="margin:6px 0 0">Liczba = ile razy dany twórca pojawił się w filmach i serialach ocenionych przez Ciebie na 8–10.</div></div>`;
+}
 function openFilters() {
   const f = S.f, years = new Date().getFullYear();
   const genres = Object.entries(S.meta.genres || {}).sort((a, b) => a[1].localeCompare(b[1], 'pl'));
@@ -2164,6 +2180,7 @@ function openFilters() {
     <button class="chip${f.mini ? ' on' : ''}" data-toggle="mini">Miniserial</button></div></div>
   <div class="note" style="margin:0 0 4px">Wszystkie filtry działają razem. W każdej grupie możesz zaznaczyć kilka opcji.</div>
   <div class="f-group"><h3>Lista</h3><div class="f-chips"><button class="chip${f.wantOnly ? ' on' : ''}" data-toggle="wantOnly">★ Tylko „Chcę obejrzeć” (${S.want.size})</button></div></div>
+  ${peopleFilterHTML(f)}
   <div class="f-group"><h3>Nastrój</h3><div class="f-chips">${[['light', '☀︎ Lekko'], ['mid', '◑ Pośrodku'], ['heavy', '◐ Ciężko']].map(([v, l]) => `<button class="chip${f.moods.includes(v) ? ' on' : ''}" data-arr="moods:${v}">${l}</button>`).join('')}</div></div>
   <div class="f-group"><h3>Okres</h3><div class="f-chips">${Object.entries(PERIODS).filter(([v]) => v !== 'any').map(([v, [l]]) => `<button class="chip${f.periods.includes(v) ? ' on' : ''}" data-arr="periods:${v}">${l}</button>`).join('')}</div></div>
   <div class="f-group"><h3>Czas trwania</h3><div class="f-chips">${Object.entries(LENB).filter(([v]) => v !== 'any').map(([v, l]) => `<button class="chip${f.lens.includes(v) ? ' on' : ''}" data-arr="lens:${v}">${l}</button>`).join('')}</div>
@@ -2638,7 +2655,7 @@ document.addEventListener('click', e => {
   if (el.dataset.want != null) { S.local.want[sid] = !S.want.has(sid); saveLocal(); mergeRatings(); buildModel(); openDetail(sid); return; }
   if (el.dataset.hide != null) { if (S.local.hidden[sid]) { delete S.local.hidden[sid]; delete (S.local.rejects || {})[sid]; saveLocal(); closeSheet(); buildModel(); render(); } else openReasons(sid); return; }
   if (el.dataset.set) { const i = el.dataset.set.indexOf(':'), k = el.dataset.set.slice(0, i), v = el.dataset.set.slice(i + 1); S.f[k] = k === 'minVotes' ? +v : v; saveLocal(); openFilters(); return; }
-  if (el.dataset.arr) { const [k, v] = el.dataset.arr.split(':'); S.f[k] = S.f[k] || []; const a = S.f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); saveLocal(); openFilters(); return; }
+  if (el.dataset.arr) { const i0 = el.dataset.arr.indexOf(':'), k = el.dataset.arr.slice(0, i0), v = el.dataset.arr.slice(i0 + 1); S.f[k] = S.f[k] || []; const a = S.f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); saveLocal(); openFilters(); return; }
   if (el.dataset.toggle) { S.f[el.dataset.toggle] = !S.f[el.dataset.toggle]; saveLocal(); openFilters(); return; }
   if (el.dataset.reset != null) { S.f = DEFAULT_F(); saveLocal(); openFilters(); return; }
   if (el.dataset.resetQuick != null) { S.f = DEFAULT_F(); saveLocal(); render(); return; }
