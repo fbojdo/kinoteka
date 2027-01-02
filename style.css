@@ -381,3 +381,7 @@ body[data-sync="err"] .logo-sub::before{background:#ff3b30;animation:syncblink 1
 @media (prefers-color-scheme:dark){.bad-box{background:#3a1512;color:#ffb3aa}}
 .psy-t{font-size:14px;line-height:1.4;margin:-2px 0 14px;color:var(--tx)}
 .psy-t small{display:block;color:var(--tx2);font-size:12px;margin-top:3px}
+details.fwx>summary{list-style:none;cursor:pointer}
+details.fwx>summary::-webkit-details-marker{display:none}
+details.fwx>summary::after{content:'›';display:inline-block;margin-left:8px;color:var(--tx2);transition:transform .2s}
+details.fwx[open]>summary::after{transform:rotate(90deg)}

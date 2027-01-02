@@ -1923,9 +1923,9 @@ function viewMine() {
   if (false) html = `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['hidden', 'Ukryte'], ['unmatched', 'Niedopasowane']]
     .map(([k, l]) => `<button class="chip${sub === k ? ' on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>`;
   const tfw = toFilmweb();
-  if (tfw.length && sub === 'rated') html += `<div class="section-h">Do przepisania na Filmweb <small>${tfw.length}</small></div>
+  if (tfw.length && sub === 'rated') html += `<details class="fwx"${S._fwOpen ? ' open' : ''} ontoggle="S._fwOpen=this.open"><summary class="section-h">Do przepisania na Filmweb <small>${tfw.length}</small></summary>
     <div class="note">Oceny z aplikacji – wpisz je na Filmwebie, wtedy wejdą też do Twojego profilu tam.</div>
-    <table class="mini">${tfw.map(x => `<tr><td><a href="${x.t.fw ? `https://www.filmweb.pl/${typ(x.t) === 't' ? 'serial' : 'film'}/x-${x.t.y || 0}-${x.t.fw}` : `https://www.filmweb.pl/search#/?query=${encodeURIComponent(x.t.ot || x.t.t)}`}" target="_blank" rel="noopener" style="color:var(--tint);text-decoration:none">${esc(x.t.t)}</a></td><td><b>${x.r}</b></td><td><button class="linkbtn" data-fwdone="${x.t.id}">✓ wpisane</button></td></tr>`).join('')}</table><div class="section-h">Wszystkie oceny</div>`;
+    <table class="mini">${tfw.map(x => `<tr><td><a href="${x.t.fw ? `https://www.filmweb.pl/${typ(x.t) === 't' ? 'serial' : 'film'}/x-${x.t.y || 0}-${x.t.fw}` : `https://www.filmweb.pl/search#/?query=${encodeURIComponent(x.t.ot || x.t.t)}`}" target="_blank" rel="noopener" style="color:var(--tint);text-decoration:none">${esc(x.t.t)}</a></td><td><b>${x.r}</b></td><td><button class="linkbtn" data-fwdone="${x.t.id}">✓ wpisane</button></td></tr>`).join('')}</table></details><div class="section-h">Wszystkie oceny</div>`;
   if (sub === 'rated') {
     items = mineFilter([...S.myRatings.keys()].map(id => S.byId.get(id)).filter(Boolean), 'rated');
     const avg = items.length ? items.reduce((a, t) => a + S.myRatings.get(t.id).r, 0) / items.length : 0;
