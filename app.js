@@ -666,7 +666,7 @@ function buildModel() {
   logPredictions();
   S.evalCache = null;
   S.pred0 = new Map(S.preds); S.risk = null; S.blendOn = false;
-  clearTimeout(S._dnaT); S._dnaT = setTimeout(dnaRefresh, 350);
+  whenIdle('dna', dnaRefresh, 1200);   // 8. ciężkie DNA dopiero, gdy nie dotykasz ekranu
 }
 /* Ostrożność tam, gdzie prawie nie oceniasz (bardzo stare kino, rzadkie regiony, np. Azja):
    wysoka prognoza bez Twoich ocen w tej epoce/regionie jest ściągana w stronę Twojej średniej. */
@@ -2375,16 +2375,30 @@ function busyPill(txt) {
   if (!p) { p = document.createElement('div'); p.id = 'busyPill'; p.className = 'boot-pill'; document.body.appendChild(p); }
   p.textContent = txt;
 }
+/* 8./9. kolejka zadań na „bezczynność”: liczy, gdy przez chwilę nie dotykasz ekranu albo gdy aplikacja schodzi w tło */
+S._lastAct = 0; S._idleQ = new Map();
+for (const ev of ['touchstart', 'pointerdown', 'scroll', 'keydown', 'wheel']) addEventListener(ev, () => { S._lastAct = performance.now(); }, { passive: true, capture: true });
+function runIdleQ() { const q = [...S._idleQ.entries()]; S._idleQ.clear(); clearTimeout(S._idleT); for (const [, f] of q) { try { f(); } catch (e) { console.warn(e); } } }
+function whenIdle(name, fn, quiet = 2000) {
+  S._idleQ.set(name, fn); clearTimeout(S._idleT);
+  const tick = () => { const w = quiet - (performance.now() - S._lastAct); if (w > 30) S._idleT = setTimeout(tick, w); else runIdleQ(); };
+  S._idleT = setTimeout(tick, Math.max(120, quiet - (performance.now() - S._lastAct)));
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && S._idleQ.size) runIdleQ(); });
+function rebuildSoon() {   // po ocenie: model przeliczy się w tle, a lista odświeży bez skakania
+  whenIdle('model', () => { buildModel(); if ($('#sheet').hidden && ['rec', 'browse', 'mine'].includes(S.tab)) { const y = window.scrollY; render(); window.scrollTo(0, y); } }, 2500);
+}
 function setRating(id, r) {
   const prev = S.myRatings.get(id);
   if (prev && !(S.local.rhist || {})[id]) histPush(id, prev.r, prev.date, prev.src);
   histPush(id, r, today(), 'app');
   S.local.ratings[id] = { r, date: today() };
   delete S.local.hidden[id]; delete S.local.want[id];
-  persistLocal(); saveLocal(); mergeRatings(); buildModel();
+  persistLocal(); saveLocal(); mergeRatings(); rebuildSoon();
 }
 
 document.addEventListener('click', e => {
+  if (S._swiped && Date.now() - S._swiped < 450 && !e.target.closest('.cact')) return;
   const el = e.target.closest('[data-ca],[data-critmore],[data-liket],[data-likeall],[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { if (sheetBack()) return; closeSheet(); render(); return; }
@@ -2483,7 +2497,7 @@ document.addEventListener('click', e => {
     S.limit = 40; saveLocal(); render(); return;
   }
   const sid = $('#sheet .sheet-body').dataset.id;
-  if (el.dataset.rate) { const v = +el.dataset.rate; el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); busyPill('Zapisano ' + v + ' – przeliczam…'); setTimeout(() => { const b = $('#sheet .sheet-body'), y = b.scrollTop; setRating(sid, v); openDetail(sid); b.scrollTop = y; busyPill(); }, 60); return; }
+  if (el.dataset.rate) { const v = +el.dataset.rate; el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); const b = $('#sheet .sheet-body'), y = b.scrollTop; setRating(sid, v); openDetail(sid); b.scrollTop = y; busyPill('✓ Zapisano ' + v); setTimeout(() => busyPill(), 1500); return; }
   if (el.dataset.want != null) { S.local.want[sid] = !S.want.has(sid); saveLocal(); mergeRatings(); buildModel(); openDetail(sid); return; }
   if (el.dataset.hide != null) { if (S.local.hidden[sid]) { delete S.local.hidden[sid]; delete (S.local.rejects || {})[sid]; saveLocal(); closeSheet(); buildModel(); render(); } else openReasons(sid); return; }
   if (el.dataset.set) { const i = el.dataset.set.indexOf(':'), k = el.dataset.set.slice(0, i), v = el.dataset.set.slice(i + 1); S.f[k] = k === 'minVotes' ? +v : v; saveLocal(); openFilters(); return; }
@@ -3351,7 +3365,7 @@ function cardAction(btn) {
   const done = msg => { wrap.innerHTML = `<div class="cdone">${msg} <button class="linkbtn row-link" data-id="${t.id}">${esc(t.t)} ›</button></div>`; };
   if (act === 'rate') { box.innerHTML = `<span class="cq">Twoja ocena:</span>${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-ca="r${n}" class="rn">${n}</button>`).join('')}<button data-ca="back" class="rn">✕</button>`; return; }
   if (act === 'back') { box.outerHTML = cardActs(t, ''); return; }
-  if (act[0] === 'r' && /^r\d+$/.test(act)) { const r = +act.slice(1); logSrc(box, id, true); setRating(id, r); done(`Oceniono na ${r} – model przeliczony.`); afterAction(); return; }
+  if (act[0] === 'r' && /^r\d+$/.test(act)) { const r = +act.slice(1); logSrc(box, id, true); setRating(id, r); done(`Oceniono na ${r} – model przeliczy się w tle.`); return; }
   if (act === 'later') {
     const on = !S.want.has(id); S.local.want[id] = on; if (!on) delete S.local.want[id];
     saveLocal(); mergeRatings();
@@ -3361,6 +3375,18 @@ function cardAction(btn) {
   if (act === 'no') { box.innerHTML = `<span class="cq">Dlaczego?</span>${REASONS.filter(([k]) => k !== 'seen').map(([k, l]) => `<button data-ca="x${k}" class="rn wide">${l}</button>`).join('')}<button data-ca="back" class="rn">✕</button>`; return; }
   if (act[0] === 'x') { S.local.hidden[id] = 1; (S.local.rejects = S.local.rejects || {})[id] = act.slice(1); saveLocal(); done('Ukryto – model uwzględni powód.'); clearTimeout(S._rbT); S._rbT = setTimeout(() => { buildModel(); afterAction(); }, 1200); }
 }
+/* 12. gesty na kartach: przesuń w prawo → ocena, w lewo → „nie dla mnie” */
+(() => {
+  let sx = 0, sy = 0, cw = null;
+  document.addEventListener('touchstart', e => { const w = e.target.closest('.cw'); cw = w; if (!w) return; const p = e.touches[0]; sx = p.clientX; sy = p.clientY; }, { passive: true });
+  document.addEventListener('touchmove', e => { if (!cw) return; const p = e.touches[0], dx = p.clientX - sx, dy = p.clientY - sy; if (Math.abs(dy) > 30) { cw.style.transform = ''; cw = null; return; } if (Math.abs(dx) > 12) cw.style.transform = `translateX(${Math.max(-90, Math.min(90, dx * .6))}px)`; }, { passive: true });
+  document.addEventListener('touchend', e => {
+    if (!cw) return; const w = cw; cw = null; const p = e.changedTouches[0], dx = p.clientX - sx, dy = p.clientY - sy;
+    w.style.transition = 'transform .2s'; w.style.transform = ''; setTimeout(() => { w.style.transition = ''; }, 220);
+    if (Math.abs(dx) < 80 || Math.abs(dy) > 40) return;
+    const b = w.querySelector(`.cact [data-ca="${dx > 0 ? 'rate' : 'no'}"]`); if (b) { cardAction(b); S._swiped = Date.now(); }
+  }, { passive: true });
+})();
 function afterAction() { if ($('#sheet').hidden) { const y = window.scrollY; render(); window.scrollTo(0, y); } }
 
 /* ================================================================== 8. TRAFNOŚĆ PÓŁEK – skąd wybierasz tytuły i jak je potem oceniasz */
