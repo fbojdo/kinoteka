@@ -739,6 +739,19 @@ function refineModel(D) {
     }
   }
 
+  /* 6. długie seriale (8+ sezonów): prognoza ściągana do średniej – tylko gdy to poprawia trafność na Twoich serialach */
+  { const L = R.map((s, i) => [s, i]).filter(([s]) => typ(s.t) === 't' && (s.t.seasons || 0) >= 8);
+    info.longN = L.length;
+    if (L.length >= 6) {
+      const err = k => L.reduce((a, [s, i]) => a + Math.abs(mu + (P[i] - mu) * (1 - k) - y[i]), 0) / L.length;
+      const ks = [0, .25, .5], es = ks.map(err), j = es.indexOf(Math.min(...es));
+      info.longK = es[j] < es[0] - .03 ? ks[j] : 0; info.longErr = es.map(e => +e.toFixed(2));
+      if (info.longK) {
+        for (const [s, i] of L) P[i] = mu + (P[i] - mu) * (1 - info.longK);
+        for (const t of S.cat) if (typ(t) === 't' && (t.seasons || 0) >= 8 && !S.myRatings.has(t.id)) { const p = S.preds.get(t.id); if (p != null) S.preds.set(t.id, mu + (p - mu) * (1 - info.longK)); }
+      }
+    } }
+
   /* 1. model porządkowy: P(ocena ≤ k) = σ((θk − prognoza)/s) – rozkład szans na każdą pełną ocenę */
   const sg = x => 1 / (1 + Math.exp(-x));
   let th = Array.from({ length: 9 }, (_, k) => k + 1.5), sc = .7;
@@ -792,6 +805,13 @@ function refineModel(D) {
 const pln = (n, a, b, c) => { const m = Math.abs(n) % 100, d = m % 10; return n === 1 ? a : d >= 2 && d <= 4 && (m < 12 || m > 14) ? b : c; };
 const nTyt = n => `${n.toLocaleString('pl')} ${pln(n, 'tytuł', 'tytuły', 'tytułów')}`;
 const nOcen = n => `${n} ${pln(n, 'ocena', 'oceny', 'ocen')}`;
+/* 1. duża pomyłka modelu → wyraźna prośba o powód (aspekty i „lepiej/gorzej” ważą w nauce więcej) */
+function missHTML(id) {
+  const r = S.myRatings.get(id), lp = (S.local.predlog || {})[id]?.[0];
+  if (!r || lp == null || Math.abs(lp - r.r) < 1.5) return '';
+  const done = (S.local.aspects || {})[id]?.length || (S.local.surp || {})[id] != null;
+  return `<div class="miss${done ? ' done' : ''}">${lp > r.r ? '▼' : '▲'} Model przewidywał <b>${fmt(lp)}</b>, a Ty dałeś <b>${r.r}</b>. ${done ? 'Dzięki – model uwzględni, co zdecydowało.' : 'Zaznacz niżej, co zdecydowało – to uczy model najwięcej.'}</div>`;
+}
 function whyHTML(t, p) {
   const g = S.reasons.get(t.id); if (!g || !S.model) return '';
   const sg = v => (v >= 0 ? '+' : '−') + fmt(Math.abs(v), 1);
@@ -845,6 +865,14 @@ function ordDist(p) {
 }
 function ordMode(p) { const d = ordDist(p); if (!d) return Math.round(p); let b = 0; d.forEach((x, k) => { if (x > d[b]) b = k; }); return b + 1; }
 /* 5. pewniak czy loteria: jak szeroki jest rozkład wokół prognozy */
+/* 7. przedział zamiast jednej liczby, gdy model jest niepewny (15–85% rozkładu) */
+function predRange(t, p) {
+  if (!S.unc || p == null || certainty(t) !== 'lottery') return null;
+  const d = ordDist(p); if (!d) return null;
+  let c = 0, lo = null, hi = null;
+  d.forEach((v, i) => { c += v; if (lo == null && c >= .15) lo = i + 1; if (hi == null && c >= .85) hi = i + 1; });
+  return lo != null && hi != null && hi > lo ? [lo, hi] : null;
+}
 function certainty(t) {
   const u = (S.unc && S.unc.get(t.id)) || 1, all = S._uncQ || (S._uncQ = [...S.unc.values()].sort((a, b) => a - b)), q = all.length ? all.findIndex(x => x >= u) / all.length : .5;
   return q < .33 ? 'sure' : q > .7 ? 'lottery' : 'mid';
@@ -1476,7 +1504,7 @@ function card(t, mode) {
   const avb = mode === 'want' ? availBadge(t) : '';
   const why = mode === 'crit' ? t._critWhy : mode === 'dna' ? t._dnaWhy : mode === 'rec' || mode === 'newsvc' ? explain(t, 1)[0] : '';
   const right = mine ? `<div class="mine"><b>${mine.r}</b><span>Ty</span></div>`
-    : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>dla Ciebie</span>${PRED_SORT.has(mode) ? (newSeason(t) ? `<i class="fresh" title="Wyżej na liście: nowy sezon ${freshYear(t)}">nowy sezon</i>` : (t.y || 0) >= 2020 ? `<i class="fresh" title="Wyżej na liście, bo z ${t.y}">nowe</i>` : '') : ''}</div>` : '';
+    : p != null ? `<div class="pred"><b>${fmt(p)}</b><span>${(rg => rg ? `dla Ciebie · ${rg[0]}–${rg[1]}` : 'dla Ciebie')(predRange(t, p))}</span>${PRED_SORT.has(mode) ? (newSeason(t) ? `<i class="fresh" title="Wyżej na liście: nowy sezon ${freshYear(t)}">nowy sezon</i>` : (t.y || 0) >= 2020 ? `<i class="fresh" title="Wyżej na liście, bo z ${t.y}">nowe</i>` : '') : ''}</div>` : '';
   return `<button class="card" data-id="${t.id}">
     <div class="poster" ${poster}>${t.p ? '' : `<div class="ph">${esc(t.t)}</div>`}</div>
     <div class="info"><div class="ttl">${esc(t.t)}</div><div class="sub">${esc(meta)}</div>
@@ -1931,7 +1959,7 @@ async function openDetail(id) {
     <div class="d-meta">${[t.id[0] === 't' ? 'Serial' + (t.seasons ? `, ${t.seasons} sez.` : '') : 'Film', t.y, t.len ? t.len + ' min' : null].filter(Boolean).join(' · ')}<br>
     ${(t.g || []).map(genreName).filter(Boolean).join(', ')}<br>${(t.c || []).map(c => COUNTRY[c] || c).join(', ')}<br>${heaviness(t) < -.15 ? '☀︎ lekki' : heaviness(t) > .25 ? '◐ poważny' : '◑ wyważony'}${feats(t).filter(f => f[0] === 'h').slice(0, 3).map(f => ' · ' + THEME_NAMES[f.slice(1)]).join('')}</div></div></div>
   <div class="d-scores">
-    ${mine ? `<div class="d-sc me"><span>Twoja ocena</span><b>${mine.r}</b></div>` : p != null ? `<div class="d-sc me"><span>Dla Ciebie</span><b>${fmt(p)}</b></div>` : ''}
+    ${mine ? `<div class="d-sc me"><span>Twoja ocena</span><b>${mine.r}</b></div>` : p != null ? `<div class="d-sc me"><span>Dla Ciebie</span><b>${fmt(p)}</b>${(rg => rg ? `<small>zakres ${rg[0]}–${rg[1]}</small>` : '')(predRange(t, p))}</div>` : ''}
     ${t.fr ? `<div class="d-sc"><span>Filmweb</span><b>${fmt(t.fr)}</b><small>${kfmt(t.fn || 0)}</small></div>` : ''}
     ${t.ir ? `<div class="d-sc"><span>IMDb</span><b>${fmt(t.ir)}</b><small>${kfmt(t.iv || 0)}</small></div>` : ''}
     ${t.rt != null ? `<div class="d-sc"><span>Rotten T.</span><b>${t.rt}%</b></div>` : ''}
@@ -1954,6 +1982,7 @@ async function openDetail(id) {
   <div class="d-sec"><h3>Gdzie obejrzeć w Polsce</h3>${(() => { const n = newOnServices(t, 45); return n ? `<div class="note" style="margin:0 0 8px">✦ ${esc(n.l)} – ${dpl(n.d)}</div>` : ''; })()}${pv.length ? `<div class="prov-row">${pv.map(([pid, c]) => { const pi = provInfo(pid) || [pid]; return `<a class="prov" href="${tmdbUrl}/watch?locale=PL" target="_blank" rel="noopener">${pi[1] ? `<img src="${IMG}w92${pi[1]}">` : ''}<span>${esc(pi[0])}<br><em>${kind[c]}</em></span></a>`; }).join('')}</div>` : '<p style="color:var(--tx2)">Brak w serwisach VOD w Polsce.</p>'}</div>
   <div class="d-sec"><h3>${mine ? 'Zmień ocenę' : 'Obejrzałem – moja ocena'}</h3>
     <div class="stars">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => `<button data-rate="${n}" class="${mine?.r === n ? 'on' : ''}">${n}</button>`).join('')}</div>
+    ${missHTML(id)}
     ${mine ? `<div class="surp"><span>Lepiej czy gorzej, niż się spodziewałeś?</span><div class="seg">${[['-1', 'Gorzej'], ['0', 'Tak jak myślałem'], ['1', 'Lepiej']].map(([v, l]) => `<button data-surp="${v}" class="${String((S.local.surp || {})[id]) === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>` : ''}
     ${aspectsHTML(id)}
     ${histLine(id)}${safariNote()}
