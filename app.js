@@ -1831,7 +1831,7 @@ function viewRec() {
     shv += shelf('Ukryte perełki', pick(items.filter(t => (S.preds.get(t.id) ?? 0) >= 7.2 && (t.iv || (t.tv || 0) * 20 || 0) < 25000 && (t.iv || t.tv || 0) > 300), 12, { old: true }), '<span>wysoko dla Ciebie, mało głosów na portalach</span>');
     // 13. bo podobało Ci się X – ostatnie tytuły ocenione na 8+
     for (const [id] of [...S.myRatings.entries()].filter(([id, r]) => r.r >= 8 && r.date && S.byId.get(id)).sort((a, b) => b[1].date.localeCompare(a[1].date)).slice(0, 3)) {
-      const src = S.byId.get(id), sim = likeCached(id).filter(t => recOK(t) && passes(t, S.f));
+      const src = S.byId.get(id), sim = likeCached(id).filter(t => recOK(t) && passes(t, S.f) && (S.preds.get(t.id) ?? 0) >= 7);
       if (sim.length >= 4) shv += shelf(`Bo podobało Ci się: ${src.t}`, pick(sim, 10, { old: true }), `<span>Twoja ocena ${S.myRatings.get(id).r}</span>`);
     }
     // minimalnie: 4 najlepsze półki (kolejność wg tego, jak oceniasz tytuły z każdej), reszta po stuknięciu
