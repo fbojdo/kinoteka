@@ -180,6 +180,19 @@ def tm(path, **params):
     params["api_key"] = TMDB_KEY
     return http_json(f"{TM}{path}?{urllib.parse.urlencode(params)}", min_interval=0.022)
 
+EU_COUNTRIES = ["FR", "IT", "ES", "DE", "GB", "IE", "DK", "SE", "NO", "BE", "NL", "AT", "CZ", "FI", "IS"]
+
+def tmdb_discover_country(kind, country, min_votes, pages):
+    ids = []
+    for page in range(1, pages + 1):
+        r = tm(f"/discover/{kind}", sort_by="vote_count.desc", page=page, with_origin_country=country, **{"vote_count.gte": min_votes})
+        if not r or not r.get("results"):
+            break
+        ids += [x["id"] for x in r["results"]]
+        if page >= r.get("total_pages", 0):
+            break
+    return ids
+
 def tmdb_discover(kind, min_votes):
     ids = []
     for page in range(1, 501):
@@ -263,7 +276,8 @@ def tmdb_details(key):
         "ss": [round(x.get("vote_average") or 0, 1) for x in sorted(d.get("seasons") or [], key=lambda x: x.get("season_number") or 0)
                if (x.get("season_number") or 0) > 0 and (x.get("vote_average") or 0) > 0][:30] if kind == "tv" else None,
         "ne": d.get("number_of_episodes") if kind == "tv" else None,
-        "status": d.get("status"), "_ts": NOW, "_kn": {str(k): v for k, v in kwn.items()},
+        "tt": {"Reality": "r", "Talk Show": "k", "News": "n", "Documentary": "d", "Miniseries": "m", "Video": "v"}.get(d.get("type") or "", "s") if kind == "tv" else None,
+        "status": d.get("status") if kind == "tv" else None, "_ts": NOW, "_kn": {str(k): v for k, v in kwn.items()},
         "_pn": {str(p["provider_id"]): [p["provider_name"], p.get("logo_path"), p.get("display_priority", 99)]
                 for typ in ("flatrate", "free", "ads", "rent", "buy") for p in (prov.get(typ) or [])},
         "_tvg": [g["id"] for g in d.get("genres", [])] if kind == "tv" else None,
@@ -561,6 +575,13 @@ def main():
         log(f"TMDB discover {kind}: {len(ids)}")
         keys |= {pre + str(i) for i in ids}
     keys |= {r["id"] for r in me["ratings"] + me["want"] if r["id"]}
+    # 3'. więcej kina polskiego i europejskiego (niższy próg głosów niż globalny)
+    eu_before = len(keys)
+    for kind, pre in (("movie", "m"), ("tv", "t")):
+        keys |= {pre + str(i) for i in tmdb_discover_country(kind, "PL", 40 if kind == "movie" else 20, 10)}
+        for c in EU_COUNTRIES:
+            keys |= {pre + str(i) for i in tmdb_discover_country(kind, c, 250 if kind == "movie" else 120, 3 if kind == "movie" else 2)}
+    log(f"Kino polskie/europejskie: dodatkowych kandydatów {len(keys) - eu_before}")
     # 3a. Twoje serwisy: popularne teraz + świeże premiery i nowe sezony; zapamiętaj, kiedy tytuł pierwszy raz pojawił się w serwisie
     today = time.strftime("%Y-%m-%d")
     seen = st.setdefault("pvseen", {})
@@ -606,7 +627,7 @@ def main():
     if len(keys) < 50 and titles:  # awaria TMDB – nie kasuj katalogu
         keys |= set(titles)
     todo = [k for k in keys if k not in titles or "_kn" not in titles[k] or NOW - titles[k].get("_ts", 0) > TMDB_REFRESH_DAYS * 86400
-            or (k[0] == "t" and "ss" not in titles[k]) or (k in svc_found and ("rd" not in titles[k] or NOW - titles[k].get("_ts", 0) > 4 * 86400))]   # serwisy: świeże daty sezonów
+            or (k[0] == "t" and ("ss" not in titles[k] or "tt" not in titles[k])) or (k in svc_found and ("rd" not in titles[k] or NOW - titles[k].get("_ts", 0) > 4 * 86400))]   # serwisy: świeże daty sezonów
     todo.sort(key=lambda k: titles.get(k, {}).get("_ts", 0))
     log("TMDB szczegóły do pobrania:", len(todo))
     for i in range(0, len(todo), 500):
@@ -877,11 +898,19 @@ def main():
         if k not in mine_ids:
             if k.startswith("m") and t.get("len") and t["len"] < 40:
                 continue   # krótkie metraże, teledyski
-            if k.startswith("t") and SKIP_TV & set(t.get("g") or []):
+            if k.startswith("t") and (SKIP_TV & set(t.get("g") or []) or t.get("tt") in ("r", "k", "n", "v")):
                 continue
         KEYWORDS.update(t.get("_kn") or {})
         PROVIDERS.update(t.get("_pn") or {})
         o = {x: y for x, y in t.items() if not x.startswith("_") and x != "ov" and y not in (None, [], {}, "")}
+        if o.get("tt") == "s":
+            del o["tt"]
+        if k.startswith("m"):
+            o.pop("status", None)
+        if o.get("a"):
+            o["a"] = o["a"][:5]
+        if o.get("w"):
+            o["w"] = o["w"][:2]
         im = t.get("imdb")
         if im and im in imdb:
             o["ir"], o["iv"] = imdb[im]

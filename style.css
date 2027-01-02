@@ -377,3 +377,5 @@ body[data-sync="err"] .logo-sub::before{background:#ff3b30;animation:syncblink 1
 @keyframes syncblink{50%{opacity:.25}}
 .logo-sub{cursor:pointer}
 .d-sc small{display:block;font-size:11px;color:var(--tx2);margin-top:2px}
+.bad-box{background:#fff1f0;border-radius:12px;padding:10px 12px;color:#8a1f11}
+@media (prefers-color-scheme:dark){.bad-box{background:#3a1512;color:#ffb3aa}}

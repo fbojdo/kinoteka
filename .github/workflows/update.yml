@@ -160,6 +160,15 @@ jobs:
               d = loc.setdefault(k, {}); d.update(remote.get(k) or {})
           json.dump(seed, open(p, 'w'), ensure_ascii=False)
           print('Oceny z aplikacji:', len(remote.get('ratings') or {}), '· lista:', len(remote.get('want') or {}))
+          # 4. kontrola stanu schowka – wykrywa rozrost/duplikaty zanim zablokują telefon
+          uniq = lambda a: len({json.dumps(x, sort_keys=True) for x in (a or [])})
+          files = get(g['url'])['files']
+          h = {'checked': __import__('time').strftime('%Y-%m-%d %H:%M UTC', __import__('time').gmtime()), 'gistKB': round((f.get('size') or 0) / 1024),
+               'duels': len(remote.get('duels') or []), 'duelsUniq': uniq(remote.get('duels')), 'wantEv': len(remote.get('wantEv') or []), 'wantEvUniq': uniq(remote.get('wantEv')),
+               'backups': sorted(n for n in files if n.startswith('kopia-'))}
+          h['warn'] = [w for w in [h['gistKB'] > 1500 and f"schowek ma {h['gistKB']} KB (norma < 1 MB)", h['duels'] > h['duelsUniq'] and f"powtórzone pojedynki: {h['duels'] - h['duelsUniq']}", h['wantEv'] > h['wantEvUniq'] and f"powtórzone zdarzenia listy: {h['wantEv'] - h['wantEvUniq']}"] if w]
+          json.dump(h, open('_site/data/health.json', 'w'), ensure_ascii=False)
+          print('Stan schowka:', h)
           PY
 
       - uses: actions/upload-pages-artifact@v3

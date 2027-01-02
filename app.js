@@ -91,6 +91,11 @@ const genreName = id => (S.meta.genres || {})[id] || '';
 const provInfo = id => (S.meta.providers || {})[id];
 const today = () => new Date().toISOString().slice(0, 10);
 
+async function getVer(url, v) {
+  const r = await fetch(url + '?v=' + v);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  return r.json();
+}
 async function getJSON(url) {
   const r = await fetch(url, { cache: 'no-cache' });
   if (!r.ok) throw new Error(url + ' ' + r.status);
@@ -106,7 +111,8 @@ async function load() {
   // 10. szybki start: od razu ostatnio policzony ekran „Dla Ciebie”, przeliczenie w tle
   try { const c = localStorage.getItem('kt_home'); if (c && S.tab === 'rec' && !location.search) { $('#view').innerHTML = c; const p = document.createElement('div'); p.className = 'boot-pill'; p.id = 'bootPill'; p.textContent = 'Odświeżam rekomendacje…'; document.body.appendChild(p); } } catch (e) { /* brak */ }
   try {
-    const [cat, meta, me] = await Promise.all([getJSON('data/catalog.json'), getJSON('data/meta.json'), getJSON('data/me.json')]);
+    const meta = await getJSON('data/meta.json'), ver = encodeURIComponent(meta.updated || '');   // 10. katalog wersjonowany – bez zmian = z pamięci, bez pobierania
+    const [cat, me] = await Promise.all([getVer('data/catalog.json', ver), getVer('data/me.json', ver)]);
     S.cat = cat; S.meta = meta; S.me = me;
     try { S.critics = await getJSON('data/critics.json'); } catch (e) { S.critics = []; }
   } catch (e) {
@@ -950,6 +956,7 @@ function evaluate() {
   }
   res.cvPairs = cvPairs; res.n = all.length;
   S.evalCache = res;
+  try { const H = S.local.maeHist = S.local.maeHist || {}; H[today()] = +res.cv.mae.toFixed(3); const ks = Object.keys(H).sort(); for (const k of ks.slice(0, Math.max(0, ks.length - 60))) delete H[k]; saveLocal(); } catch (e) { /* brak */ }
   return res;
 }
 function metrics(pairs) {
@@ -1604,7 +1611,7 @@ function isTalk(t) {
   if (t._tk != null) return t._tk;
   const kw = (S.meta || {}).keywords || {}, names = (t.k || []).map(k => (kw[k] || '').toLowerCase()).join('|');
   const g = t.g || [];
-  return t._tk = typ(t) === 't' && (/talk show|web series|youtube|vlog|late.?night|podcast|variety show|game show/.test(names) || (t.len && t.len <= 15 && !g.includes(16) && g.length <= 1));
+  return t._tk = typ(t) === 't' && ((t.tt && 'rknv'.includes(t.tt)) || /talk show|web series|youtube|vlog|late.?night|podcast|variety show|game show/.test(names) || (t.len && t.len <= 15 && !g.includes(16) && g.length <= 1));
 }
 const recOK = t => !isStandup(t) && !isTalk(t) && (S.want.has(t.id) || (!isAsian(t) && !noLatin(t) && !isKids(t) && !isSpecial(t) && !(t.g || []).some(g => NOREC_G.has(g))));
 const yearBonus = t => { const y = freshYear(t); if (!y) return -.2; return y >= 2020 ? .6 : y >= 2015 ? .35 : y >= 2010 ? .2 : y >= 2000 ? 0 : y >= 1990 ? -.35 : y >= 1980 ? -.7 : -1; };
@@ -1878,12 +1885,28 @@ function curveHTML(C) {
   <div class="legend"><span><i class="c1"></i>Kinoteka</span><span><i class="c2"></i>sama ocena portali</span><small>niżej = mniejszy błąd</small></div>
   <div class="note">Dla każdego okresu model uczy się tylko na ocenach sprzed niego i przewiduje te, które dałeś później. ${Math.abs(d) >= .05 ? (d > 0 ? `Błąd spadł z ±${fmt(first.mae, 2)} do <b class="good">±${fmt(last.mae, 2)}</b> – im więcej ocen, tym lepiej Cię zna.` : `Ostatnio błąd wzrósł (±${fmt(first.mae, 2)} → ±${fmt(last.mae, 2)}) – możliwe, że Twój gust się zmienia; nowe oceny szybko to wyrównają.`) : `Błąd jest stabilny (ok. ±${fmt(last.mae, 2)}).`}</div>`;
 }
+/* 4. stan systemu: dane z serwera, schowek, pamięć telefonu i trend trafności – ostrzega, zanim coś się zepsuje */
+function healthHTML(ev) {
+  if (!S._health) { S._health = {}; Promise.all([getJSON('data/health.json').catch(() => null), getJSON('data/status.json').catch(() => null)]).then(([h, st]) => { S._health = { h, st, done: true }; const b = $('#healthBox'); if (b) b.innerHTML = healthHTML(S.evalCache); }); }
+  const { h, st } = S._health, warn = [], ok = [];
+  if (st?.omdb?.error) warn.push(`Klucz OMDb nie działa („${esc(st.omdb.error)}”) – oceny Rotten Tomatoes i Metacritic się nie odświeżają. Wygeneruj nowy klucz na omdbapi.com i wklej go jako sekret OMDB_KEY.`);
+  for (const w of h?.warn || []) warn.push('Schowek synchronizacji: ' + esc(w));
+  if (h) ok.push(`schowek ${h.gistKB} KB${h.backups?.length ? ` · kopie tygodniowe: ${h.backups.length}` : ''}`);
+  const H = S.local.maeHist || {}, ks = Object.keys(H).sort(), cur = ev?.cv?.mae, old = ks.filter(k => k <= new Date(Date.now() - 7 * 864e5).toISOString().slice(0, 10)).pop();
+  if (cur != null && old && cur - H[old] > .04) warn.push(`Trafność spadła: błąd ±${fmt(H[old], 2)} → ±${fmt(cur, 2)} w ciągu tygodnia. Sprawdzę przyczynę przy najbliższej okazji – napisz mi o tym.`);
+  else if (cur != null) ok.push(`trafność stabilna (±${fmt(cur, 2)})`);
+  if (S.storeErr) warn.push('Pamięć telefonu: ' + esc(S.storeErr));
+  else ok.push(IDB.ok ? 'dane zapisane w bazie przeglądarki' : 'dane w pamięci przeglądarki');
+  const c = syncCfg(); if (c?.err) warn.push('Synchronizacja: błąd ' + esc(c.err)); else if (c) ok.push('synchronizacja OK');
+  return warn.length ? `<div class="note bad-box"><b>⚠︎ Do sprawdzenia</b><ul style="margin:6px 0 0 18px">${warn.map(w => `<li>${w}</li>`).join('')}</ul>${ok.length ? `<small>W porządku: ${ok.join(' · ')}</small>` : ''}</div>`
+    : `<div class="note"><b style="color:#34c759">✓ Wszystko działa</b> – ${ok.join(' · ')}</div>`;
+}
 function viewStats() {
   const v = $('#view'), ev = evaluate();
   if (!ev) { v.innerHTML = `<div class="empty">Za mało ocen do oceny trafności (potrzeba 30).</div>` + declHTML() + settingsHTML(); return; }
   const pct = x => x == null ? '–' : Math.round(x * 100) + '%';
   const gain = 1 - ev.cv.mae / ev.baseCrowd.mae;
-  let html = `<div class="section-h">Jak dobrze model Cię zna</div>
+  let html = `<div id="healthBox">${healthHTML(ev)}</div><div class="section-h">Jak dobrze model Cię zna</div>
   <div class="stat-grid">
     <div class="stat"><b>±${fmt(ev.cv.mae, 2)}</b><span>średni błąd w pełnych punktach (8,3 przy Twojej 8 = 0)</span></div>
     <div class="stat"><b>${pct(ev.cv.within1)}</b><span>przewidywań trafionych z dokładnością do 1 pkt</span></div>
@@ -2838,7 +2861,7 @@ function openBell() {
 
 /* ================================================================== 15. SYNCHRONIZACJA (prywatny Gist na Twoim koncie GitHub) */
 const SYNC_KEY = 'kinoteka.sync', SYNC_FILE = 'kinoteka.json', SYNC_DESC = 'Kinoteka – synchronizacja (prywatne)';
-const SYNC_SKIP = ['predlog', 'filters', 'tune', 'fwSnap', 'opened', 'notifSeen', 'wantSvc', 'seeds', 'ms'];
+const SYNC_SKIP = ['predlog', 'maeHist', '_ts', 'filters', 'tune', 'fwSnap', 'opened', 'notifSeen', 'wantSvc', 'seeds', 'ms'];
 function syncCfg() { try { return JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (e) { return null; } }
 function syncSave(c) { try { c ? localStorage.setItem(SYNC_KEY, JSON.stringify(c)) : localStorage.removeItem(SYNC_KEY); } catch (e) { /* brak */ } }
 async function gh(path, opt = {}) {
