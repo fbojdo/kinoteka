@@ -2154,15 +2154,18 @@ function topPeople(k) {
   const c = {};
   for (const [id, r] of S.myRatings) { const t = S.byId.get(id); if (!t) continue;
     for (const n of new Set(k === 'a' ? (t.a || []).slice(0, 5) : (t[k] || []))) { const o = c[n] = c[n] || { n, hi: 0, all: 0, s: 0 }; o.all++; o.s += r.r; if (r.r >= 8) o.hi++; } }
-  return Object.values(c).filter(o => o.hi >= 2).sort((a, b) => b.hi - a.hi || b.s / b.all - a.s / a.all).slice(0, 10);
+  const top = Object.values(c).filter(o => o.hi >= 2).sort((a, b) => b.hi - a.hi || b.s / b.all - a.s / a.all).slice(0, 10);
+  const idx = new Map(top.map(o => (o.left = 0, [o.n, o])));
+  for (const t of S.cat) { if (S.myRatings.has(t.id) || (S.hidden && S.hidden.has && S.hidden.has(t.id))) continue; for (const n of (k === 'a' ? (t.a || []).slice(0, 5) : (t[k] || []))) { const o = idx.get(n); if (o) o.left++; } }
+  return top;
 }
 function peopleFilterHTML(f) {
   const G = [['d', 'Reżyserzy'], ['w', 'Scenarzyści'], ['a', 'Aktorzy']].map(([k, l]) => [k, l, topPeople(k)]).filter(g => g[2].length);
   if (!G.length) return '';
   const sel = f.people || [];
   return `<div class="f-group"><h3>Twoi twórcy – najczęściej w ocenach 8–10 (dowolny z zaznaczonych)</h3>
-    ${G.map(([k, l, a]) => `<div class="note" style="margin:6px 0 6px">${l}</div><div class="f-chips">${a.map(o => `<button class="chip${sel.includes(k + ':' + o.n) ? ' on' : ''}" data-arr="people:${esc(k + ':' + o.n)}">${esc(o.n)} · ${o.hi}×</button>`).join('')}</div>`).join('')}
-    <div class="note" style="margin:6px 0 0">Liczba = ile razy dany twórca pojawił się w filmach i serialach ocenionych przez Ciebie na 8–10.</div></div>`;
+    ${G.map(([k, l, a]) => `<div class="note" style="margin:6px 0 6px">${l}</div><div class="f-chips">${a.map(o => `<button class="chip${sel.includes(k + ':' + o.n) ? ' on' : ''}" data-arr="people:${esc(k + ':' + o.n)}">${esc(o.n)} · ${o.hi}× <small style="opacity:.6">(${o.left} do obejrzenia)</small></button>`).join('')}</div>`).join('')}
+    <div class="note" style="margin:6px 0 0">„7×” = tyle razy twórca pojawił się w tytułach ocenionych przez Ciebie na 8–10; w nawiasie – ile jego tytułów z katalogu jeszcze nie oceniłeś.</div></div>`;
 }
 function openFilters() {
   const f = S.f, years = new Date().getFullYear();
