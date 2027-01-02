@@ -52,9 +52,15 @@ async function idbSet(k, v) { const db = await idbOpen(); if (!db) return false;
 const LIGHT_KEYS = ['ratings', 'want', 'hidden', 'rejects', 'taste', 'aspects', 'surp', 'decl', 'subs', 'filters', 'rhist', 'duels', 'tune', 'seeds', 'ms', '_ts'];
 function persistLocal() {   // zapis z awaryjnym zwalnianiem miejsca – nigdy po cichu
   S.local._ts = Date.now();
-  idbSet('local', JSON.parse(JSON.stringify(S.local))).then(ok => { IDB.lastOk = ok; if (!ok && IDB.ok) { busyPill('⚠︎ Nie udało się zapisać w bazie przeglądarki'); setTimeout(() => busyPill(), 6000); } });
+  const snap = JSON.parse(JSON.stringify(S.local));
+  idbSet('local', snap).then(async ok => {
+    if (!ok && IDB.ok) { try { IDB.db && IDB.db.close(); } catch (e) { /* brak */ } IDB.db = null; ok = await idbSet('local', snap); }   // ponowna próba z nowym połączeniem
+    IDB.lastOk = ok;
+    if (!ok && IDB.ok && !S._lsFullOk) { busyPill('⚠︎ Nie udało się zapisać w bazie przeglądarki'); setTimeout(() => busyPill(), 6000); }
+  });
+  S._lsFullOk = false;
   const put = () => localStorage.setItem(LS_KEY, JSON.stringify(S.local));
-  try { put(); return true; } catch (e) { /* brak miejsca – zwalniam */ }
+  try { put(); S._lsFullOk = true; return true; } catch (e) { /* brak miejsca – zwalniam */ }
   if (IDB.ok) { try { localStorage.removeItem('kt_home'); localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(LIGHT_KEYS.filter(k => k in S.local).map(k => [k, S.local[k]])))); return true; } catch (e) { /* dalej */ } }
   try { localStorage.removeItem('kt_home'); put(); return true; } catch (e) { /* dalej */ }
   try {
@@ -2305,7 +2311,7 @@ function surpriseMe() {
   const nov = t => { const r = (cr[regionOf(t) || 'other'] || 0) / N, g = Math.min(...(t.g && t.g.length ? t.g : [0]).map(x => (cg[String(x)] || 0) / N)), e = (ce[eraOf(t)] || 0) / N; return (1 - Math.min(1, r * 3)) * .45 + (1 - Math.min(1, g * 4)) * .35 + (1 - Math.min(1, e * 2)) * .2; };
   const seen = S.local.surpSeen = S.local.surpSeen || {};
   const pool = S.cat.filter(t => !S.myRatings.has(t.id) && !S.local.hidden[t.id] && !seen[t.id] && recOK(t) && !tasteBlocked(t) && (S.preds.get(t.id) ?? 0) >= 7 && (t.p || t.bd))
-    .map(t => [nov(t) * 2 + (S.preds.get(t.id) - 7), t]).sort((a, b) => b[0] - a[0]).slice(0, 25);
+    .map(t => [nov(t) * 2 + (S.preds.get(t.id) - 7) + yearBonus(t) * .8, t]).sort((a, b) => b[0] - a[0]).slice(0, 25);
   if (!pool.length) { busyPill('Brak nowych niespodzianek – spróbuj jutro.'); setTimeout(() => busyPill(), 3000); return; }
   const t = pool[Math.floor(Math.random() * pool.length)][1]; seen[t.id] = today(); saveLocal();
   S._surpId = t.id; openDetail(t.id);
@@ -3171,8 +3177,8 @@ function wrappedHTML(R, Y) {
   const cards = [
     no1 && card('👑', esc(no1.t.t), `Twój numer 1 roku · ocena ${no1.r}`, 'linear-gradient(135deg,#ff375f,#bf5af2)'),
     card('⏱', `ok. ${hrs} h`, 'przed ekranem (filmy + szacunek dla seriali)', 'linear-gradient(135deg,#0a84ff,#5e5ce6)'),
-    act && card('🎭', esc(act[0]), `aktor roku · ${act[1].length} tytułów, śr. ${fmt(mean(act[1]))}`, 'linear-gradient(135deg,#ff9f0a,#ff375f)'),
-    th && card('🧭', esc(THEME_NAMES[th[0]] || th[0]), `temat roku · ${th[1].length} tytułów`, 'linear-gradient(135deg,#30d158,#0a84ff)'),
+    act && card('🎭', esc(act[0]), `aktor roku · ${nTyt(act[1].length)}, śr. ${fmt(mean(act[1]))}`, 'linear-gradient(135deg,#ff9f0a,#ff375f)'),
+    th && card('🧭', esc(THEME_NAMES[th[0]] || th[0]), `temat roku · ${nTyt(th[1].length)}`, 'linear-gradient(135deg,#30d158,#0a84ff)'),
     reg && card('🌍', esc(REGION_NAMES[reg[0]] || reg[0]), `najczęściej · ${Math.round(reg[1].length / R.length * 100)}% seansów`, 'linear-gradient(135deg,#64d2ff,#30d158)'),
     card('⚖︎', `${above} ↑ · ${below} ↓`, 'tyle razy oceniłeś wyraźnie wyżej / niżej niż portale', 'linear-gradient(135deg,#5e5ce6,#bf5af2)'),
     best >= 2 && card('🔥', `${best} dni`, 'najdłuższa seria dzień po dniu', 'linear-gradient(135deg,#ff453a,#ff9f0a)'),
@@ -3185,7 +3191,7 @@ function yearHTML() {
   const all = [...S.myRatings.entries()].map(([id, r]) => ({ t: S.byId.get(id), r: r.r, d: r.date || '' })).filter(x => x.t && x.d > '2001');
   const years = [...new Set(all.map(x => x.d.slice(0, 4)))].sort().reverse();
   if (!years.length) return '<div class="empty">Brak ocen z datami.</div>';
-  const Y = S.yearSel && years.includes(S.yearSel) ? S.yearSel : years[0];
+  const Y = S.yearSel && years.includes(S.yearSel) ? S.yearSel : (years[1] && all.filter(x => x.d.startsWith(years[0])).length < 10 ? years[1] : years[0]);
   const R = all.filter(x => x.d.startsWith(Y)), P = all.filter(x => x.d.startsWith(String(+Y - 1)));
   const mean = a => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length);
   const films = R.filter(x => typ(x.t) === 'm'), series = R.length - films.length;
