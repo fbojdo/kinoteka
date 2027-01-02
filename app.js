@@ -2205,8 +2205,9 @@ function openFilters() {
     ${S.local.subs.length ? `<button class="chip${f.onlySubs ? ' on' : ''}" data-toggle="onlySubs">★ Moje serwisy</button>` : ''}
     ${provs.map(([id, p]) => `<button class="chip${f.provs.includes(id) ? ' on' : ''}" data-arr="provs:${id}">${p[1] ? `<img src="${IMG}w45${p[1]}">` : ''}${esc(p[0])}</button>`).join('')}</div></div>
   <div class="f-group"><h3>Festiwale i nagrody</h3>
-    <div class="note" style="margin:0 0 8px">Stuknij: <b>wygrana</b> → <b>nominacja</b> (bez wygranej) → <b>wygrana lub nominacja</b> → wyłącz. Kilka zaznaczeń = dowolne z nich.</div>
-    <div class="f-chips">${FESTIVALS.flat().map(k => { const m = (f.awSel || {})[k]; const lab = { win: ' · wygrana', nom: ' · nominacja', any: ' · nominacja/wygrana' }[m] || ''; return `<button class="chip${m ? ' on' : ''}" data-aw="${k}">${esc(AWARDS[k])}${lab}</button>`; }).join('')}</div></div>
+    <div class="f-chips" style="margin-bottom:8px">${[['win', '🏆 Wygrane'], ['nom', 'Nominowane'], ['any', 'Wygrane lub nominowane']].map(([v, l]) => `<button class="chip${(f.awardMode || 'win') === v ? ' on' : ''}" data-awmode="${v}">${l}</button>`).join('')}</div>
+    <div class="note" style="margin:0 0 8px">Wybierz festiwale (kilka = dowolny z nich). „Nominowane” = była nominacja, ale bez wygranej.</div>
+    <div class="f-chips">${FESTIVALS.flat().map(k => { const m = (f.awSel || {})[k]; return `<button class="chip${m ? ' on' : ''}" data-aw="${k}">${esc(AWARDS[k])}</button>`; }).join('')}</div></div>
   <div class="f-group"><h3>Lata produkcji</h3><div class="row2">
     <select data-f="yFrom">${yearOpts(f.yFrom, years, true)}</select><select data-f="yTo">${yearOpts(f.yTo, years, false)}</select></div></div>
   <div class="f-group"><h3>Gatunki (wszystkie zaznaczone)</h3><div class="f-chips">${genres.map(([id, n]) => `<button class="chip${f.genres.includes(id) ? ' on' : ''}" data-arr="genres:${id}">${esc(n)}</button>`).join('')}</div></div>
@@ -2620,7 +2621,8 @@ document.addEventListener('click', e => {
   if (el.dataset.bak === 'restore') { restoreYesterday(); return; }
   if (el.classList.contains('row-link') && el.dataset.id) { openDetail(el.dataset.id); return; }
   if (el.dataset.surp != null) { const id = $('#sheet .sheet-body').dataset.id; S.local.surp = S.local.surp || {}; const v = +el.dataset.surp; if (S.local.surp[id] === v) delete S.local.surp[id]; else S.local.surp[id] = v; saveLocal(); buildModel(); openDetail(id); return; }
-  if (el.dataset.aw) { const m = S.f.awSel = S.f.awSel || {}, k = el.dataset.aw, nx = { undefined: 'win', win: 'nom', nom: 'any', any: undefined }[m[k]]; if (nx) m[k] = nx; else delete m[k]; saveLocal(); openFilters(); return; }
+  if (el.dataset.awmode) { S.f.awardMode = el.dataset.awmode; const m = S.f.awSel = S.f.awSel || {}; for (const k in m) m[k] = S.f.awardMode; saveLocal(); openFilters(); return; }
+  if (el.dataset.aw) { const m = S.f.awSel = S.f.awSel || {}, k = el.dataset.aw; if (m[k]) delete m[k]; else m[k] = S.f.awardMode || 'win'; saveLocal(); openFilters(); return; }
   if (el.dataset.reason) { rejectWith($('#sheet .sheet-body').dataset.id, el.dataset.reason); return; }
   if (el.dataset.duel) { duelAnswer(el.dataset.duel); return; }
   if (el.dataset.duelskip != null) { S.duel = null; openDuel(); return; }
