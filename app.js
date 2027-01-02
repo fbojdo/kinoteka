@@ -102,6 +102,7 @@ async function load() {
   loadLocal();
   try { const v = await idbGet('local'); if (v && (v._ts || 0) >= (S.local._ts || 0)) { Object.assign(S.local, dedupeLocal(v)); S.f = Object.assign(DEFAULT_F(), S.local.filters || {}); } } catch (e) { /* brak bazy */ }
   backupDaily();
+  try { syncDot(); } catch (e) { /* brak */ }
   // 10. szybki start: od razu ostatnio policzony ekran „Dla Ciebie”, przeliczenie w tle
   try { const c = localStorage.getItem('kt_home'); if (c && S.tab === 'rec' && !location.search) { $('#view').innerHTML = c; const p = document.createElement('div'); p.className = 'boot-pill'; p.id = 'bootPill'; p.textContent = 'Odświeżam rekomendacje…'; document.body.appendChild(p); } } catch (e) { /* brak */ }
   try {
@@ -2415,6 +2416,7 @@ function setRating(id, r) {
 
 document.addEventListener('click', e => {
   if (S._swiped && Date.now() - S._swiped < 450 && !e.target.closest('.cact')) return;
+  if (e.target.closest('.logo-sub')) { const c = syncCfg(); busyPill(!c ? 'Synchronizacja wyłączona – Moje → Kopia zapasowa' : c.err ? '⚠︎ Synchronizacja: błąd ' + c.err + ' – stuknij „Synchronizuj teraz” w Moje → Kopia' : '✓ Zsynchronizowane ' + (c.last ? new Date(c.last).toLocaleString('pl-PL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '')); setTimeout(() => busyPill(), 3500); if (c && c.err) syncNow(true); return; }
   const el = e.target.closest('[data-ca],[data-critmore],[data-liket],[data-likeall],[data-avq],[data-wantall],[data-dna],[data-sl-open],[data-slreset],[data-pick],[data-pickset],[data-coll],[data-fest],[data-year],[data-sync],[data-badge],#bellBtn,[data-msr],[data-msreset],[data-stat],[data-asp],[data-like-open],[data-like-from],[data-likeadd],[data-likex],[data-fwbm],[data-prof],[data-taste],[data-taste-open],[data-rrule],[data-crit],[data-bak],.row-link,[data-surp],[data-aw],[data-reason],[data-duel],[data-duelskip],[data-remind],[data-remindx],[data-fwdone],[data-reset-quick],[data-quick],[data-qrate],[data-qact],[data-decl],[data-declpart],[data-id],[data-tab],[data-chip],[data-more],[data-mine],[data-sub],[data-rate],[data-want],[data-hide],[data-set],[data-arr],[data-toggle],[data-reset],[data-close],.sheet-bg,#filterBtn');
   if (!el) return;
   if (el.classList.contains('sheet-bg') || el.dataset.close != null) { if (sheetBack()) return; closeSheet(); render(); return; }
@@ -2846,7 +2848,7 @@ function syncPayload() { const o = {}; for (const [k, v] of Object.entries(S.loc
 let syncBusy = false, syncT;
 async function syncNow(silent) {
   const c = syncCfg(); if (!c || !c.token || syncBusy) return;
-  syncBusy = true;
+  syncBusy = true; syncDot('busy');
   try {
     if (!c.gist) {
       const list = await gh('/gists?per_page=100'); const g = list.find(x => x.description === SYNC_DESC && x.files[SYNC_FILE]);
@@ -2858,15 +2860,29 @@ async function syncNow(silent) {
     const before = JSON.stringify([S.local.ratings, S.local.want, S.local.hidden, S.local.taste]);
     Object.assign(S.local, mergeLocal(S.local, remote));
     const after = JSON.stringify([S.local.ratings, S.local.want, S.local.hidden, S.local.taste]);
-    const out = JSON.stringify(syncPayload());
-    if (out !== JSON.stringify(remote)) await gh('/gists/' + c.gist, { method: 'PATCH', body: JSON.stringify({ files: { [SYNC_FILE]: { content: out } } }) });
+    const out = JSON.stringify(syncPayload()), files = {};
+    if (out !== JSON.stringify(remote)) files[SYNC_FILE] = { content: out };
+    // 20. cotygodniowa kopia w tym samym prywatnym schowku (trzymam 4 ostatnie)
+    if (!c.bak || (Date.now() - Date.parse(c.bak)) / 864e5 >= 7) {
+      const name = 'kopia-' + today() + '.json'; files[name] = { content: out };
+      const old = Object.keys(g.files || {}).filter(n => /^kopia-\d{4}-\d{2}-\d{2}\.json$/.test(n) && n !== name).sort();
+      for (const n of old.slice(0, Math.max(0, old.length - 3))) files[n] = null;
+      c.bakPending = today();
+    }
+    if (Object.keys(files).length) await gh('/gists/' + c.gist, { method: 'PATCH', body: JSON.stringify({ files }) });
+    if (c.bakPending) { c.bak = c.bakPending; delete c.bakPending; }
     c.last = new Date().toISOString(); c.err = null; syncSave(c);
     persistLocal();
     if (before !== after) { for (const t of S.cat) t._rh = null; mergeRatings(); rebuildSoon(); render(); }
   } catch (e) {
     c.err = String(e.message || e); syncSave(c);
     if (!silent) alert(c.err === '401' ? 'Token nie działa – wklej nowy.' : 'Synchronizacja nie powiodła się (' + c.err + '). Spróbuję ponownie później.');
-  } finally { syncBusy = false; }
+  } finally { syncBusy = false; syncDot(); }
+}
+/* 16. kropka przy „Fryderyk’s Choice”: zielona = zsynchronizowane, pomarańczowa = w toku, czerwona = błąd, szara = wyłączona */
+function syncDot(state) {
+  const c = syncCfg(); state = state || (!c ? 'off' : c.err ? 'err' : 'ok');
+  document.body.dataset.sync = state;
 }
 function syncSoon() { if (!syncCfg()) return; clearTimeout(syncT); syncT = setTimeout(() => { syncT = null; syncNow(true); }, 1500); }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && syncT) { clearTimeout(syncT); syncT = null; syncNow(true); } else if (document.visibilityState === 'visible' && syncCfg()?.err) syncNow(true); });
