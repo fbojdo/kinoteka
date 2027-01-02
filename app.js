@@ -1805,7 +1805,7 @@ function viewBrowse() {
 
 const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'order', av: '' };
 function mineTabs(sub) {
-  return `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['critics', 'Moi krytycy'], ['hidden', 'Ukryte'], ['unmatched', 'Niedopasowane'], ['backup', 'Kopia zapasowa']]
+  return `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['critics', 'Moi krytycy'], ['hidden', 'Ukryte'], ['backup', 'Kopia zapasowa']]
     .map(([k, l]) => `<button class="chip${sub === k ? ' on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>`;
 }
 function mineControls(sub) {
@@ -1938,7 +1938,8 @@ function viewMine() {
       <div class="note">${nTyt(items.length)}${items.length !== all.length ? ' po filtrach' : ''}. Przy każdym widać, czy obejrzysz go na swoich serwisach.</div>`;
   } else if (sub === 'hidden') {
     items = Object.keys(S.local.hidden).filter(k => S.local.hidden[k]).map(id => S.byId.get(id)).filter(Boolean);
-  } else {
+    html += `<div class="note">Tytuły oznaczone przez Ciebie „✕ Nie dla mnie”. Nie pojawiają się w rekomendacjach, a model uczy się z podanych powodów, co Ci nie pasuje. Otwórz tytuł i stuknij „Przywróć”, jeśli zmienisz zdanie.</div>`;
+  } else if (sub === 'unmatched') {
     const um = [...(S.me.ratings || []), ...(S.me.want || [])].filter(r => !r.id || !S.byId.has(r.id));
     $('#view').innerHTML = html + `<div class="note">Tytuły z Filmwebu, których nie udało się znaleźć w TMDB (${um.length}). Nie biorą udziału w nauce.</div>` +
       `<table class="mini">${um.map(r => `<tr><td>${esc(r.t || 'Filmweb #' + r.fw)}</td><td>${r.y || ''}</td><td>${r.r || ''}</td></tr>`).join('')}</table>`;
