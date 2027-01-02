@@ -37,13 +37,24 @@ function loadLocal() {
   dedupeLocal(S.local);
   try { if (JSON.stringify(S.local).length < before * .8) persistLocal(); } catch (e) { /* brak */ }
   S.f = Object.assign(DEFAULT_F(), S.local.filters || {});
-  backupDaily();
   for (const k of ['moods', 'periods', 'lens', 'themes', 'crit', 'regions', 'provs', 'genres', 'awards']) if (!Array.isArray(S.f[k])) S.f[k] = [];
 }
 let saveT;
+/* 11. główny zapis w bazie przeglądarki (IndexedDB – dużo więcej miejsca niż 5 MB localStorage); localStorage = lekka kopia */
+const IDB = { db: null, ok: null };
+function idbOpen() {
+  if (IDB.db || IDB.ok === false) return Promise.resolve(IDB.db);
+  return new Promise(res => { try { const r = indexedDB.open('kinoteka', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { IDB.db = r.result; IDB.ok = true; res(IDB.db); }; r.onerror = () => { IDB.ok = false; res(null); }; } catch (e) { IDB.ok = false; res(null); } });
+}
+async function idbGet(k) { const db = await idbOpen(); if (!db) return null; return new Promise(res => { try { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } }); }
+async function idbSet(k, v) { const db = await idbOpen(); if (!db) return false; return new Promise(res => { try { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => res(false); } catch (e) { res(false); } }); }
+const LIGHT_KEYS = ['ratings', 'want', 'hidden', 'rejects', 'taste', 'aspects', 'surp', 'decl', 'subs', 'filters', 'rhist', 'duels', 'tune', 'seeds', 'ms', '_ts'];
 function persistLocal() {   // zapis z awaryjnym zwalnianiem miejsca – nigdy po cichu
+  S.local._ts = Date.now();
+  idbSet('local', JSON.parse(JSON.stringify(S.local))).then(ok => { IDB.lastOk = ok; if (!ok && IDB.ok) { busyPill('⚠︎ Nie udało się zapisać w bazie przeglądarki'); setTimeout(() => busyPill(), 6000); } });
   const put = () => localStorage.setItem(LS_KEY, JSON.stringify(S.local));
   try { put(); return true; } catch (e) { /* brak miejsca – zwalniam */ }
+  if (IDB.ok) { try { localStorage.removeItem('kt_home'); localStorage.setItem(LS_KEY, JSON.stringify(Object.fromEntries(LIGHT_KEYS.filter(k => k in S.local).map(k => [k, S.local[k]])))); return true; } catch (e) { /* dalej */ } }
   try { localStorage.removeItem('kt_home'); put(); return true; } catch (e) { /* dalej */ }
   try {
     const keep = Object.entries(S.local.predlog || {}).filter(([id]) => S.want.has(id)).concat(Object.entries(S.local.predlog || {}).sort((a, b) => b[1][0] - a[1][0]).slice(0, 800));
@@ -89,6 +100,8 @@ async function getJSON(url) {
 /* ------------------------------------------------------------------ dane */
 async function load() {
   loadLocal();
+  try { const v = await idbGet('local'); if (v && (v._ts || 0) >= (S.local._ts || 0)) { Object.assign(S.local, dedupeLocal(v)); S.f = Object.assign(DEFAULT_F(), S.local.filters || {}); } } catch (e) { /* brak bazy */ }
+  backupDaily();
   // 10. szybki start: od razu ostatnio policzony ekran „Dla Ciebie”, przeliczenie w tle
   try { const c = localStorage.getItem('kt_home'); if (c && S.tab === 'rec' && !location.search) { $('#view').innerHTML = c; const p = document.createElement('div'); p.className = 'boot-pill'; p.id = 'bootPill'; p.textContent = 'Odświeżam rekomendacje…'; document.body.appendChild(p); } } catch (e) { /* brak */ }
   try {
@@ -1784,7 +1797,7 @@ function viewMyCritics() {
   $('#view').innerHTML = html;
 }
 function viewBackup() {
-  let b = {}; try { b = JSON.parse(localStorage.getItem(BAK_KEY) || '{}'); } catch (e) { /* brak */ }
+  const b = S._bak || {};
   const n = Object.keys(S.local.ratings).length;
   $('#view').innerHTML = mineTabs('backup') + syncHTML() + `<div class="section-h">Twoje dane w aplikacji</div>
     <div class="note">Oceny z Filmwebu są bezpieczne – aplikacja pobiera je sama 3 razy dziennie. Na tym urządzeniu przechowywane są tylko: ${n} ocen nadanych w aplikacji, „Chcę zobaczyć”, ukryte tytuły, pojedynki, reguły „Mój gust” i ustawienia.<br><br>
@@ -2269,11 +2282,14 @@ function setTaste(k, lv) {
 
 /* ------------------------------------------------------------------ kopia zapasowa */
 const BAK_KEY = 'kinoteka.v1.bak';
-function backupDaily() {   // raz dziennie zachowuje poprzedni stan – ochrona przed przypadkowym nadpisaniem
+async function backupDaily() {   // raz dziennie zachowuje poprzedni stan (w bazie przeglądarki, nie w ciasnym localStorage)
   try {
-    const cur = localStorage.getItem(LS_KEY); if (!cur) return;
-    const b = JSON.parse(localStorage.getItem(BAK_KEY) || '{}');
-    if (b.day !== today()) localStorage.setItem(BAK_KEY, JSON.stringify({ day: today(), prev: b.data || null, prevDay: b.day || null, data: cur }));
+    let b = await idbGet('bak');
+    if (!b) { try { b = JSON.parse(localStorage.getItem(BAK_KEY) || 'null'); } catch (e) { b = null; } }
+    try { localStorage.removeItem(BAK_KEY); } catch (e) { /* brak */ }
+    b = b || {};
+    if (b.day !== today()) { b = { day: today(), prev: b.data || null, prevDay: b.day || null, data: JSON.stringify(S.local) }; await idbSet('bak', b); }
+    S._bak = b;
   } catch (e) { /* brak miejsca */ }
 }
 function exportBackup() {
@@ -2354,17 +2370,17 @@ function importBackup(file) {
       if (!L || typeof L !== 'object' || !('ratings' in L)) throw new Error('format');
       const cur = S.local, newR = Object.keys(L.ratings || {}).filter(id => !cur.ratings[id] || (L.ratings[id].date || '') > (cur.ratings[id].date || '')).length;
       if (!confirm(`Połączyć kopię z ${String(j.date || '').slice(0, 10) || 'pliku'} z danymi w aplikacji?\n\nNowe lub nowsze oceny: ${newR}. Nic z obecnych danych nie zostanie usunięte.`)) return;
-      localStorage.setItem(LS_KEY, JSON.stringify(mergeLocal(cur, L))); location.reload();
+      Object.assign(S.local, mergeLocal(cur, L)); persistLocal(); setTimeout(() => location.reload(), 400);
     } catch (e) { alert('To nie jest plik kopii Kinoteki.'); }
   };
   rd.readAsText(file);
 }
 function restoreYesterday() {
   try {
-    const b = JSON.parse(localStorage.getItem(BAK_KEY) || '{}');
+    const b = S._bak || {};
     if (!b.prev) { alert('Brak wcześniejszej kopii.'); return; }
     if (!confirm(`Przywrócić stan z ${b.prevDay}?`)) return;
-    localStorage.setItem(LS_KEY, b.prev); location.reload();
+    const pv = JSON.parse(b.prev); for (const k of Object.keys(S.local)) delete S.local[k]; Object.assign(S.local, pv); persistLocal(); setTimeout(() => location.reload(), 400);
   } catch (e) { /* brak */ }
 }
 
@@ -2845,8 +2861,8 @@ async function syncNow(silent) {
     const out = JSON.stringify(syncPayload());
     if (out !== JSON.stringify(remote)) await gh('/gists/' + c.gist, { method: 'PATCH', body: JSON.stringify({ files: { [SYNC_FILE]: { content: out } } }) });
     c.last = new Date().toISOString(); c.err = null; syncSave(c);
-    try { localStorage.setItem(LS_KEY, JSON.stringify(S.local)); } catch (e) { /* brak */ }
-    if (before !== after) { for (const t of S.cat) t._rh = null; mergeRatings(); buildModel(); render(); }
+    persistLocal();
+    if (before !== after) { for (const t of S.cat) t._rh = null; mergeRatings(); rebuildSoon(); render(); }
   } catch (e) {
     c.err = String(e.message || e); syncSave(c);
     if (!silent) alert(c.err === '401' ? 'Token nie działa – wklej nowy.' : 'Synchronizacja nie powiodła się (' + c.err + '). Spróbuję ponownie później.');
