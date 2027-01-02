@@ -1705,7 +1705,7 @@ function viewBrowse() {
   $('#view').innerHTML = `<div class="note">${nTyt(items.length)}</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
-const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'match', av: '' };
+const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'order', av: '' };
 function mineTabs(sub) {
   return `<div class="chips" style="padding:0 0 10px">${[['rated', 'Ocenione'], ['want', 'Chcę zobaczyć'], ['critics', 'Moi krytycy'], ['hidden', 'Ukryte'], ['unmatched', 'Niedopasowane'], ['backup', 'Kopia zapasowa']]
     .map(([k, l]) => `<button class="chip${sub === k ? ' on' : ''}" data-mine="${k}">${l}</button>`).join('')}</div>`;
@@ -1722,7 +1722,7 @@ function mineControls(sub) {
   const rys = sub === 'rated' ? cnt(t => { const d = S.myRatings.get(t.id)?.date; return [d && d > '2001' ? d.slice(0, 4) : null]; }).sort((a, b) => b[0] - a[0]).map(([k, n]) => [k, `ocenione w ${k} (${n})`]) : [];
   const sorts = sub === 'rated'
     ? [['date', 'Ostatnio ocenione'], ['dateAsc', 'Najdawniej ocenione'], ['rDesc', 'Moja ocena: najwyższe'], ['rAsc', 'Moja ocena: najniższe'], ['yDesc', 'Rok produkcji: najnowsze'], ['yAsc', 'Rok produkcji: najstarsze'], ['portal', 'Ocena portali: najwyższe'], ['above', 'Oceniam wyżej niż widzowie'], ['below', 'Oceniam niżej niż widzowie'], ['pred', 'Trafność prognozy: największy błąd'], ['len', 'Długość: najdłuższe'], ['title', 'Tytuł A–Z']]
-    : [['match', 'Dopasowanie do mnie'], ['avail', 'Najpierw dostępne u mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['len', 'Długość: najkrótsze'], ['title', 'Tytuł A–Z']];
+    : [['order', 'Proponowana kolejność'], ['match', 'Dopasowanie do mnie'], ['avail', 'Najpierw dostępne u mnie'], ['fw', 'Ocena Filmweb'], ['yDesc', 'Rok: najnowsze'], ['yAsc', 'Rok: najstarsze'], ['len', 'Długość: najkrótsze'], ['title', 'Tytuł A–Z']];
   const active = ['type', 'genre', 'region', 'country', 'decade', 'ry', 'src', 'q', 'av'].some(k => M[k] && M[k] !== 'all') || M.rates.length;
   return `<div class="mpanel">
     <input id="mq" class="search" type="search" placeholder="${sub === 'rated' ? 'Szukaj w ocenach: tytuł, reżyser, aktor…' : 'Szukaj na liście…'}" value="${esc(M.q || '')}" autocomplete="off">
@@ -1756,9 +1756,16 @@ function mineFilter(items, sub) {
     above: (a, b) => crowd(b) - crowd(a), below: (a, b) => crowd(a) - crowd(b), portal: (a, b) => (quality(b) || 0) - (quality(a) || 0),
     pred: (a, b) => perr(b) - perr(a), len: sub === 'rated' ? (a, b) => (b.len || 0) - (a.len || 0) : (a, b) => (a.len || 999) - (b.len || 999),
     match: (a, b) => (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0),
+    order: (a, b) => wantScore(b) - wantScore(a),
     avail: (a, b) => { const o = { mine: 0, stream: 1, rent: 2, none: 3 }; return o[availInfo(a).k] - o[availInfo(b).k] || (S.preds.get(b.id) || 0) - (S.preds.get(a.id) || 0); }, fw: (a, b) => (b.fr || 0) - (a.fr || 0),
   }[sub === 'rated' ? M.sort : M.wsort] || ((a, b) => 0);
   return items.sort(f);
+}
+/* 15. proponowana kolejność na liście „Chcę obejrzeć”: dopasowanie + świeżość + dostępność bez dopłat + nowo w serwisie */
+function wantScore(t) {
+  const av = { mine: .45, stream: .15, rent: -.1, none: -.35 }[availInfo(t).k] ?? 0;
+  const fresh = typeof newOnServices === 'function' && newOnServices(t, 30) ? .25 : 0;
+  return (S.preds.get(t.id) || 6) + .5 * yearBonus(t) + av + fresh - (t.len > 150 ? .1 : 0);
 }
 function viewMyCritics() {
   const C = S.critics || [], sel = S.critSel;
@@ -2791,6 +2798,7 @@ function notifEvents() {
   for (const t of S.cat) {
     const mine = S.myRatings.get(t.id), want = S.want.has(t.id);
     if (typ(t) === 't' && t.ns && t.ns >= cut21 && t.ns <= now && ((mine && mine.r >= 7) || want)) ev.push({ k: `ns|${t.id}|${t.ns}`, d: t.ns, id: t.id, ic: '📺', txt: `Nowy sezon: ${t.t}`, sub: mine ? `oceniłeś go na ${mine.r}` : 'z listy „Chcę zobaczyć”' });
+    if (want && !mine && t.rd && t.rd >= cut21 && t.rd <= now && typ(t) === 'm') ev.push({ k: `prem|${t.id}|${t.rd}`, d: t.rd, id: t.id, ic: '🎬', txt: `Premiera: ${t.t}`, sub: 'z listy „Chcę zobaczyć”' + ((t.pv && Object.keys(t.pv).length) ? ' · jest już w serwisach' : '') });
     if (want && !mine) {
       const on = subs.filter(s => (t.pv || {})[s] && 'sfa'.includes(t.pv[s]));
       const W = S.local.wantSvc = S.local.wantSvc || {}, was = W[t.id], E = S.local.wantEv = S.local.wantEv || [];
