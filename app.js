@@ -1549,6 +1549,7 @@ function sortFn(sort) {
     imdb: (a, b) => (b.ir || 0) - (a.ir || 0),
     rt: (a, b) => (b.rt ?? -1) - (a.rt ?? -1),
     mc: (a, b) => (b.mc ?? -1) - (a.mc ?? -1),
+    pure: (a, b) => (Math.round(P(b) * 10) - Math.round(P(a) * 10)) || (yearBonus(b) - yearBonus(a)),   // dokładnie wg pokazanej oceny „dla Ciebie”
     top: (a, b) => topScore(b) - topScore(a),
     cra: (a, b) => (b.cra || 0) - (a.cra || 0),
     new: (a, b) => (b.y || 0) - (a.y || 0),
@@ -1798,7 +1799,7 @@ function viewRec() {
 
 function viewBrowse() {
   const base = S.q.length >= 2 ? search(S.q) : S.cat;
-  const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn(S.local.bsort || 'top'));
+  const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn((S.local.bsort || 'top') === 'match' ? 'pure' : (S.local.bsort || 'top')));
   $('#view').innerHTML = `<div class="note">${nTyt(items.length)}</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
