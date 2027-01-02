@@ -37,6 +37,7 @@ function loadLocal() {
   dedupeLocal(S.local);
   try { if (JSON.stringify(S.local).length < before * .8) persistLocal(); } catch (e) { /* brak */ }
   S.f = Object.assign(DEFAULT_F(), S.local.filters || {});
+  if (!S.local.bsortV2) { if (S.local.bsort === 'top') delete S.local.bsort; S.local.bsortV2 = 1; }
   for (const k of ['moods', 'periods', 'lens', 'themes', 'crit', 'regions', 'provs', 'genres', 'awards']) if (!Array.isArray(S.f[k])) S.f[k] = [];
 }
 let saveT;
@@ -1799,8 +1800,9 @@ function viewRec() {
 
 function viewBrowse() {
   const base = S.q.length >= 2 ? search(S.q) : S.cat;
-  const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn((S.local.bsort || 'top') === 'match' ? 'pure' : (S.local.bsort || 'top')));
-  $('#view').innerHTML = `<div class="note">${nTyt(items.length)}</div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
+  const items = base.filter(t => passes(t, S.f, S.q.length >= 2) && !isStandup(t)).sort(sortFn((S.local.bsort || 'match') === 'match' ? 'pure' : (S.local.bsort || 'match')));
+  const BS = { match: 'dla Ciebie', top: 'oceny portali + liczba głosów', fw: 'Filmweb', imdb: 'IMDb', rt: 'Rotten Tomatoes', mc: 'Metacritic', cra: 'krytycy Filmwebu', new: 'najnowsze', pop: 'popularne teraz', votes: 'liczba głosów' };
+  $('#view').innerHTML = `<div class="note">${nTyt(items.length)} · sortowanie: <button class="linkbtn" data-open-filters>${BS[S.local.bsort || 'match'] || 'dla Ciebie'} ▾</button></div>` + (items.length ? list(items, 'browse') : `<div class="empty">Brak wyników.</div>`);
 }
 
 const MS_DEF = { sort: 'date', type: 'all', rate: 'all', rates: [], genre: '', region: '', country: '', decade: '', ry: '', src: '', q: '', wsort: 'order', av: '' };
@@ -2180,7 +2182,7 @@ function openFilters() {
   body.innerHTML = `<div class="grab"></div><button class="x" data-close aria-label="Zamknij">✕</button><h2 style="margin:0 0 6px;font:700 28px var(--sfd)">Filtry</h2>
   <div class="f-group"><h3>Sortuj</h3><div class="row2"><select data-f="${S.tab === 'browse' ? 'bsort' : 'sort'}">
     ${[...(S.tab === 'browse' ? [['top', 'Najwyżej oceniane (oceny + liczba głosów)']] : []), ['match', 'Dopasowanie do mnie'], ['fw', 'Ocena Filmweb'], ['imdb', 'Ocena IMDb'], ['rt', 'Rotten Tomatoes'], ['mc', 'Metacritic'], ['cra', 'Krytycy Filmwebu'], ['new', 'Najnowsze'], ['pop', 'Popularne teraz'], ['votes', 'Liczba głosów']]
-      .map(([v, l]) => `<option value="${v}"${(S.tab === 'browse' ? (S.local.bsort || 'top') : f.sort) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
+      .map(([v, l]) => `<option value="${v}"${(S.tab === 'browse' ? (S.local.bsort || 'match') : f.sort) === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
   <div class="f-group"><h3>Rodzaj</h3><div class="f-chips">${[['all', 'Wszystko'], ['movie', 'Filmy'], ['tv', 'Seriale']].map(([v, l]) => `<button class="chip${f.type === v ? ' on' : ''}" data-set="type:${v}">${l}</button>`).join('')}
     <button class="chip${f.mini ? ' on' : ''}" data-toggle="mini">Miniserial</button></div></div>
   <div class="note" style="margin:0 0 4px">Wszystkie filtry działają razem. W każdej grupie możesz zaznaczyć kilka opcji.</div>
@@ -2659,6 +2661,7 @@ document.addEventListener('click', e => {
   if (el.dataset.rate) { const v = +el.dataset.rate; el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); const b = $('#sheet .sheet-body'), y = b.scrollTop; setRating(sid, v); openDetail(sid); b.scrollTop = y; busyPill('✓ Zapisano ' + v); setTimeout(() => busyPill(), 1500); return; }
   if (el.dataset.want != null) { S.local.want[sid] = !S.want.has(sid); saveLocal(); mergeRatings(); buildModel(); openDetail(sid); return; }
   if (el.dataset.hide != null) { if (S.local.hidden[sid]) { delete S.local.hidden[sid]; delete (S.local.rejects || {})[sid]; saveLocal(); closeSheet(); buildModel(); render(); } else openReasons(sid); return; }
+  if (el.dataset.openFilters != null) { openFilters(); return; }
   if (el.dataset.set) { const i = el.dataset.set.indexOf(':'), k = el.dataset.set.slice(0, i), v = el.dataset.set.slice(i + 1); S.f[k] = k === 'minVotes' ? +v : v; saveLocal(); openFilters(); return; }
   if (el.dataset.arr) { const i0 = el.dataset.arr.indexOf(':'), k = el.dataset.arr.slice(0, i0), v = el.dataset.arr.slice(i0 + 1); S.f[k] = S.f[k] || []; const a = S.f[k], i = a.indexOf(v); i >= 0 ? a.splice(i, 1) : a.push(v); saveLocal(); openFilters(); return; }
   if (el.dataset.toggle) { S.f[el.dataset.toggle] = !S.f[el.dataset.toggle]; saveLocal(); openFilters(); return; }
@@ -2677,7 +2680,7 @@ document.addEventListener('input', e => {
   if (el.id === 'mq') { S.local.ms = Object.assign({}, MS_DEF, S.local.ms || {}, { q: el.value }); S.limit = 40; clearTimeout(S._mq); S._mq = setTimeout(() => { saveLocal(); render(); const i = $('#mq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); return; }
   if (el.id === 'likeq') { S.likeQ = el.value; clearTimeout(S._lq); S._lq = setTimeout(() => { renderLike(); const i = $('#likeq'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); return; }
   if (el.id === 'q') { S.q = el.value.trim(); S.limit = 40; clearTimeout(S._qt); S._qt = setTimeout(render, 180); return; }
-  if (el.dataset.f === 'bsort') { S.local.bsort = el.value; saveLocal(); return; }
+  if (el.dataset.f === 'bsort') { S.local.bsort = el.value; saveLocal(); render(); return; }
   if (el.dataset.f) {
     S.f[el.dataset.f] = el.tagName === 'SELECT' && el.dataset.f === 'sort' ? el.value : +el.value;
     const out = el.parentElement.querySelector('output');
