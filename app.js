@@ -1262,7 +1262,7 @@ function psychoData(P) {
         ev: `kino polskie: ${Math.round(pl.share * 100)}% ocen · ${sg1(pl.d)} pkt` },
       { k: 'Kino jako temat rozmów', l: 'własne odkrycia', r: 'to, o czym się mówi', v: Math.max(0, Math.min(1, (P.mainstream - 3.5) / 2.5)),
         hi: 'Oglądasz to, o czym się mówi – kino jest dla Ciebie także wspólnym tematem z innymi.', lo: 'Wybierasz tytuły, o których mało kto słyszał – lubisz odkrywać, zanim coś stanie się głośne.',
-        ev: `mediana popularności Twoich tytułów: ${kfmt(Math.round(10 ** P.mainstream))} głosów` },
+        ev: `typowa popularność Twoich tytułów: ok. ${kfmt(Math.round(10 ** P.mainstream))} głosów` },
     ],
     habits: dated.length >= 30 ? [
       `Najczęściej oceniasz w miesiącu: <b>${MON[mon.indexOf(Math.max(...mon))]}</b>; ${winter > summer * 1.4 ? 'zimą oglądasz wyraźnie więcej niż latem' : summer > winter * 1.1 ? 'latem oglądasz więcej niż zimą' : 'oglądasz równo przez cały rok'}.`,
